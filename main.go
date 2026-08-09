@@ -17,7 +17,11 @@ import (
 	"github.com/miguelhrocha/ti-resolver/internal/web"
 )
 
-//go:embed templates/*.html static/*
+// The all: prefix matters: without it //go:embed skips files whose names begin with an
+// underscore, which would silently drop static/vendor/_hyperscript.min.js from the
+// binary and leave the deployed page without any of its interactive behaviour.
+//
+//go:embed templates/*.html all:static
 var assets embed.FS
 
 func main() {

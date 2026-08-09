@@ -384,7 +384,7 @@ func TestSecurityHeadersAndHealth(t *testing.T) {
 		}
 	}
 	policy := header.Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'none'", "script-src 'self' https://unpkg.com", "img-src 'self' data:", "frame-ancestors 'none'"} {
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "img-src 'self' data:", "frame-ancestors 'none'"} {
 		if !strings.Contains(policy, want) {
 			t.Errorf("policy %q is missing %q", policy, want)
 		}
@@ -425,8 +425,8 @@ func TestHSTSFollowsTheForwardedProtocol(t *testing.T) {
 }
 
 // The strict style-src policy only holds while htmx is told not to inject its own
-// <style> element, which it does through this meta tag.
-func TestIndexDisablesHtmxIndicatorStylesAndPinsScripts(t *testing.T) {
+// <style> element, and errors only reach the user because 4xx is allowed to swap.
+func TestIndexConfiguresHtmxAndServesScriptsLocally(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 
@@ -434,16 +434,97 @@ func TestIndexDisablesHtmxIndicatorStylesAndPinsScripts(t *testing.T) {
 	for _, want := range []string{
 		`name="htmx-config"`,
 		`"includeIndicatorStyles":false`,
-		`integrity="sha384-`,
-		`crossorigin="anonymous"`,
-		`htmx.org@2.0.8/dist/htmx.min.js`,
-		`hyperscript.org@0.9.14/dist/_hyperscript.min.js`,
+		`{"code":"[45]..","swap":true`,
+		`src="/static/vendor/htmx.min.js"`,
+		`src="/static/vendor/_hyperscript.min.js"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("index page is missing %q", want)
 		}
 	}
+	// A third party script source would widen the policy and leak visitor addresses.
+	if strings.Contains(body, "unpkg.com") {
+		t.Error("index page still loads a script from a CDN")
+	}
 	if strings.Contains(body, "<style") || strings.Contains(body, " style=") {
 		t.Error("inline styles would violate the Content-Security-Policy")
 	}
+}
+
+func TestVendoredScriptsAreServed(t *testing.T) {
+	handler := newTestApp(t).Handler()
+	for _, path := range []string{"/static/vendor/htmx.min.js", "/static/vendor/_hyperscript.min.js", "/static/icon.svg"} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		if recorder.Code != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200", path, recorder.Code)
+		}
+		if cache := recorder.Header().Get("Cache-Control"); cache == "" {
+			t.Errorf("GET %s sent no Cache-Control, so it re-downloads on every visit", path)
+		}
+	}
+}
+
+// htmx refuses to swap a 4xx unless configured otherwise, so a plain-text error would
+// leave the user staring at a button that appears to do nothing.
+func TestRejectedBattleRendersAVisibleError(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader("invade=on"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", recorder.Code)
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, `class="battle-error"`) || !strings.Contains(body, `role="alert"`) {
+		t.Errorf("error response is not the styled alert card: %s", body)
+	}
+	if !strings.Contains(body, "at least one unit") {
+		t.Errorf("error response does not explain the problem: %s", body)
+	}
+}
+
+func TestSeedIsReportedAndReplayable(t *testing.T) {
+	handler := newTestApp(t).Handler()
+	form := "attacker_cruiser=3&defender_destroyer=3&seed=1234567890"
+
+	first := resolveBody(t, handler, form)
+	if !strings.Contains(first, "1234567890") {
+		t.Fatalf("result does not report the seed it used: %s", first)
+	}
+	if second := resolveBody(t, handler, form); first != second {
+		t.Error("the same seed produced a different battle, so results are not reproducible")
+	}
+	// Without a seed the roller must still work, and must not repeat itself forever.
+	if body := resolveBody(t, handler, "attacker_cruiser=3&defender_destroyer=3"); !strings.Contains(body, "seed-value") {
+		t.Errorf("a seedless battle did not report its generated seed: %s", body)
+	}
+}
+
+func TestInvalidSeedIsRejectedClearly(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/battle/resolve",
+		strings.NewReader("attacker_cruiser=1&defender_cruiser=1&seed=abc"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", recorder.Code)
+	}
+	if !strings.Contains(recorder.Body.String(), "whole number") {
+		t.Errorf("the seed error does not say what is wrong: %s", recorder.Body.String())
+	}
+}
+
+func resolveBody(t *testing.T, handler http.Handler, form string) string {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader(form))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body.String())
+	}
+	return recorder.Body.String()
 }

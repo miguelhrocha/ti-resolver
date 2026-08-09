@@ -5,16 +5,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TI Battle Resolver</title>
+  <meta name="description" content="Resolve a full Twilight Imperium 4th Edition activation: space cannon, anti-fighter barrage, every combat round, and the invasion sequence, with faction abilities, flagships, technology, action cards and laws.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#05070f">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <!-- htmx otherwise injects a <style> element for its indicator defaults, which a
-       strict style-src policy blocks. This page styles .htmx-request itself. -->
-  <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
+       strict style-src policy blocks. This page styles .htmx-request itself. The
+       response rules add 4xx and 5xx, which htmx by default refuses to swap: without
+       them a rejected battle would leave the button looking simply broken. -->
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true}]}'>
   <link rel="stylesheet" href="/static/styles.css">
-  <script src="https://unpkg.com/htmx.org@2.0.8/dist/htmx.min.js"
-          integrity="sha384-/TgkGk7p307TH7EXJDuUlgG3Ce1UVolAOFopFekQkkXihi5u/6OCvVKyz1W+idaz"
-          crossorigin="anonymous"></script>
-  <script src="https://unpkg.com/hyperscript.org@0.9.14/dist/_hyperscript.min.js"
-          integrity="sha384-NzchC8z9HmP/Ed8cheGl9XuSrFSkDNHPiDl+ujbHE0F0I7tWC4rUnwPXP+7IvVZv"
-          crossorigin="anonymous"></script>
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/vendor/_hyperscript.min.js" defer></script>
 </head>
 <body>
   {{template "sprite"}}
@@ -26,6 +28,14 @@
   </header>
 
   <main>
+    <noscript>
+      <p class="notice">
+        This resolver needs JavaScript: the faction picker and the dice roll are both
+        driven in the browser. Enable it for this page, or run the project locally from
+        the repository linked at the bottom.
+      </p>
+    </noscript>
+
     <form hx-post="/battle/resolve" hx-target="#battle-result" hx-swap="innerHTML"
           hx-indicator="#resolve-button">
       <div class="fleets">
@@ -47,6 +57,14 @@
           <input type="checkbox" name="planetary_shield">
           <span><strong>Defending planet has Planetary Shield</strong><small>Prevents Bombardment unless the attacker brings a War Sun.</small></span>
         </label>
+
+        <div class="field seed-field">
+          <label for="seed">Dice seed <span class="optional">optional</span></label>
+          <input class="control" id="seed" name="seed" type="text" inputmode="numeric"
+                 pattern="-?[0-9]*" placeholder="Leave empty to roll fresh dice"
+                 autocomplete="off" spellcheck="false">
+          <small>Reuse the seed printed with a result to replay the identical battle, or share it so someone else can check the rolls.</small>
+        </div>
       </section>
 
       <div class="resolve-bar">
@@ -58,13 +76,38 @@
       </div>
     </form>
 
-    <section id="battle-result" aria-live="polite">
+    <section id="battle-result" aria-live="polite"
+             _="on click
+                  set clicked to the target of the event
+                  set replay to clicked.closest('.seed-replay')
+                  if replay is not null
+                    set the value of #seed to the @data-seed of replay
+                    set the textContent of replay to 'Seed loaded'
+                    go to the top of #seed smoothly
+                    wait 2s
+                    set the textContent of replay to 'Replay this battle'
+                  end">
       <div class="empty-state">
         <svg class="empty-mark" aria-hidden="true"><use href="#u-cruiser"></use></svg>
         <p>The complete combat and invasion log will appear here.</p>
       </div>
     </section>
   </main>
+
+  <footer class="site-footer">
+    <p>
+      <a href="https://github.com/miguelhrocha/ti-resolver" rel="noopener">Source on GitHub</a>
+      <span class="dot"></span>
+      <a href="https://github.com/miguelhrocha/ti-resolver/issues/new" rel="noopener">Report a rules bug</a>
+      <span class="dot"></span>
+      <a href="https://github.com/miguelhrocha/ti-resolver/blob/main/LICENSE" rel="noopener">MIT licensed</a>
+    </p>
+    <p class="disclaimer">
+      An unofficial fan tool, not affiliated with or endorsed by Fantasy Flight Games.
+      Twilight Imperium and Prophecy of Kings are their trademarks. No artwork or text
+      from the game is reproduced here.
+    </p>
+  </footer>
 </body>
 </html>
 {{end}}
@@ -115,19 +158,23 @@
 
     <div class="field">
       <span class="field-label">Faction</span>
-      <div class="combo" id="{{.Prefix}}-combo" _="on click elsewhere remove .open from me">
+      <div class="combo" id="{{.Prefix}}-combo"
+           _="on click elsewhere send dismiss to me
+              on dismiss
+                remove .open from me
+                set @aria-expanded of the first <.combo-trigger/> in me to 'false'">
         <input type="hidden" id="{{.Prefix}}-faction-value" name="{{.Prefix}}_faction" value="">
         <button type="button" class="control combo-trigger" aria-haspopup="listbox" aria-expanded="false"
                 _="on click
-                     toggle .open on #{{.Prefix}}-combo
                      if #{{.Prefix}}-combo matches .open
-                       set @aria-expanded of me to 'true'
+                       send dismiss to #{{.Prefix}}-combo
                      else
-                       set @aria-expanded of me to 'false'
-                     end
-                     set #{{.Prefix}}-faction-search.value to ''
-                     send search to #{{.Prefix}}-faction-search
-                     call #{{.Prefix}}-faction-search.focus()">
+                       add .open to #{{.Prefix}}-combo
+                       set @aria-expanded of me to 'true'
+                       set #{{.Prefix}}-faction-search.value to ''
+                       send search to #{{.Prefix}}-faction-search
+                       call #{{.Prefix}}-faction-search.focus()
+                     end">
           <img class="glyph glyph-img hidden" id="{{.Prefix}}-faction-img" alt="">
           <svg class="glyph glyph-svg" id="{{.Prefix}}-faction-svg" aria-hidden="true"><use id="{{.Prefix}}-faction-glyph" href="#f-generic"></use></svg>
           <span class="combo-label" id="{{.Prefix}}-faction-label">No faction</span>
@@ -158,8 +205,8 @@
                       on keydown[key is 'Enter']
                         halt the event
                       on keydown[key is 'Escape']
-                        remove .open from #{{.Prefix}}-combo
-                        set @aria-expanded of #{{.Prefix}}-combo.querySelector('.combo-trigger') to 'false'">
+                        send dismiss to #{{.Prefix}}-combo
+                        call #{{.Prefix}}-combo.querySelector('.combo-trigger').focus()">
           </div>
 
           {{$noFactionIcon := factionIcon "generic"}}
@@ -180,7 +227,7 @@
                        end
                        set #{{.Prefix}}-flagship-name.textContent to my @data-flagship
                        set #{{.Prefix}}-flagship-stats.textContent to my @data-flagship-stats
-                       remove .open from #{{.Prefix}}-combo">
+                       send dismiss to #{{.Prefix}}-combo">
             {{if $noFactionIcon}}
               <img class="glyph" src="{{$noFactionIcon}}" alt="">
             {{else}}
@@ -209,7 +256,7 @@
                          end
                          set #{{$.Prefix}}-flagship-name.textContent to my @data-flagship
                          set #{{$.Prefix}}-flagship-stats.textContent to my @data-flagship-stats
-                         remove .open from #{{$.Prefix}}-combo">
+                         send dismiss to #{{$.Prefix}}-combo">
               {{if $icon}}
                 <img class="glyph" src="{{$icon}}" alt="">
               {{else}}

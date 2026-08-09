@@ -1,0 +1,27 @@
+Third party components distributed with this repository
+=======================================================
+
+static/vendor/htmx.min.js
+  htmx 2.0.8 — https://htmx.org
+  Copyright (c) 2020, Big Sky Software
+  Zero-Clause BSD, full text in static/vendor/LICENSE.htmx.txt
+
+static/vendor/_hyperscript.min.js
+  _hyperscript 0.9.14 — https://hyperscript.org
+  Copyright (c) 2020, Big Sky Software
+  Zero-Clause BSD, full text in static/vendor/LICENSE.hyperscript.txt
+
+Both files are unmodified minified releases, vendored so the application does not
+depend on a third party CDN at runtime. Refresh them with:
+
+    ./scripts/update-vendor.sh
+
+Trademarks
+==========
+
+Twilight Imperium and Prophecy of Kings are trademarks of Fantasy Flight Games.
+This project is an unofficial fan tool with no affiliation with, endorsement by,
+or sponsorship from Fantasy Flight Games or Asmodee. No Fantasy Flight Games
+artwork, text, or other copyrighted material is distributed in this repository:
+the icons are original abstract glyphs, and unit statistics are unprotected game
+mechanics rather than expressive content.

@@ -50,6 +50,12 @@ const genericFlagship = "Choose a faction to load its flagship"
 type resultData struct {
 	Result   combat.Result
 	Profiles map[combat.UnitType]combat.UnitProfile
+	Seed     int64
+}
+
+type errorData struct {
+	Title   string
+	Message string
 }
 
 type unitInputData struct {
@@ -161,9 +167,13 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", a.index)
 	mux.HandleFunc("POST /battle/resolve", a.resolve)
 	mux.HandleFunc("GET /healthz", health)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(a.static)))
+	mux.HandleFunc("GET /robots.txt", robots)
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/static/icon.svg", http.StatusMovedPermanently)
+	})
+	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheable(http.FileServerFS(a.static))))
 	if a.icons != nil {
-		mux.Handle("GET /icons/", http.StripPrefix("/icons/", http.FileServerFS(a.icons)))
+		mux.Handle("GET /icons/", http.StripPrefix("/icons/", cacheable(http.FileServerFS(a.icons))))
 	}
 	return secureHeaders(mux)
 }
@@ -176,11 +186,30 @@ func health(w http.ResponseWriter, _ *http.Request) {
 	_, _ = io.WriteString(w, "ok")
 }
 
+func robots(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, "User-agent: *\nAllow: /\nDisallow: /healthz\n")
+}
+
+// cacheable lets browsers reuse the assets between visits. Embedded files carry a zero
+// modification time, so net/http can send neither Last-Modified nor an ETag and every
+// visitor would otherwise re-download the stylesheet and both libraries every time. The
+// window is short because the asset URLs are not fingerprinted, so a deploy has to be
+// able to take effect without anyone clearing a cache.
+func cacheable(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // contentSecurityPolicy is deliberately strict. The page has no inline <script> and no
 // inline event handlers: hyperscript reads _ attributes, so 'unsafe-inline' is not needed.
-// data: is required for the select caret, which CSS draws with an inline SVG.
+// htmx and hyperscript are served from this origin rather than a CDN, so no third party
+// script source has to be allowed. data: is required for the select caret, which CSS
+// draws with an inline SVG.
 const contentSecurityPolicy = "default-src 'none'; " +
-	"script-src 'self' https://unpkg.com; " +
+	"script-src 'self'; " +
 	"style-src 'self'; " +
 	"img-src 'self' data:; " +
 	"connect-src 'self'; " +
@@ -247,31 +276,68 @@ func (a *App) index(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
+// maxRequestBody bounds the form. The largest honest submission is a few kilobytes, so
+// this only stops a client from making the server buffer something absurd.
+const maxRequestBody = 64 << 10
+
 func (a *App) resolve(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form data", http.StatusBadRequest)
+		a.renderError(w, http.StatusBadRequest, "That submission could not be read",
+			"The form data was malformed or too large.")
 		return
 	}
 	battle, err := parseBattle(r)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		a.renderError(w, http.StatusBadRequest, "That battle cannot be resolved", err.Error())
 		return
 	}
-	seed, err := randomSeed(a.random)
+	seed, explicit, err := parseSeed(r.FormValue("seed"))
 	if err != nil {
-		http.Error(w, "could not initialize dice roller", http.StatusInternalServerError)
+		a.renderError(w, http.StatusBadRequest, "That battle cannot be resolved", err.Error())
 		return
+	}
+	if !explicit {
+		if seed, err = randomSeed(a.random); err != nil {
+			a.renderError(w, http.StatusInternalServerError, "The dice roller failed to start",
+				"A random seed could not be read. Try again, or enter a seed by hand to replay a known battle.")
+			return
+		}
 	}
 	result, err := combat.Resolve(battle, mathrand.New(mathrand.NewSource(seed)))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		a.renderError(w, http.StatusBadRequest, "That battle cannot be resolved", err.Error())
 		return
 	}
 	if err := a.templates.ExecuteTemplate(w, "result.html", resultData{
-		Result: result, Profiles: combat.BaseProfiles,
+		Result: result, Profiles: combat.BaseProfiles, Seed: seed,
 	}); err != nil {
 		http.Error(w, "render result", http.StatusInternalServerError)
 	}
+}
+
+// renderError replies with the same styled card the results use. htmx refuses to swap a
+// 4xx by default, so the page also configures responseHandling to display these.
+func (a *App) renderError(w http.ResponseWriter, status int, title, message string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := a.templates.ExecuteTemplate(w, "error.html", errorData{Title: title, Message: message}); err != nil {
+		_, _ = io.WriteString(w, "<p>"+template.HTMLEscapeString(message)+"</p>")
+	}
+}
+
+// parseSeed reads the optional seed that makes a battle reproducible. An empty field
+// falls back to a fresh random seed, which is the normal case.
+func parseSeed(raw string) (seed int64, explicit bool, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false, nil
+	}
+	seed, err = strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, false, fmt.Errorf("the seed must be a whole number, or empty to roll fresh dice")
+	}
+	return seed, true, nil
 }
 
 func parseBattle(r *http.Request) (combat.Battle, error) {

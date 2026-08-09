@@ -1,104 +1,17 @@
 # TI Battle Resolver
 
-A server-rendered Twilight Imperium 4th Edition combat and invasion resolver built with Go, HTMX, and hyperscript.
+A Twilight Imperium 4th Edition combat and invasion resolver. Enter both fleets, pick
+factions, technology, action cards and laws, and it plays out the entire activation:
+every space combat timing window in order, then the invasion, and reports what survived
+and what died on each side.
 
-## Run
+Run it locally with:
 
 ```sh
 go run .
 ```
 
-Open <http://localhost:8080>. Set `PORT` to use another port.
-
-| Variable | Purpose |
-| --- | --- |
-| `PORT` | Listening port. Defaults to `8080`. |
-| `TI_ICON_DIR` | Optional directory of your own faction and unit artwork. See [Artwork](#artwork). |
-| `TLS_CERT`, `TLS_KEY` | Optional PEM paths. Set both to serve HTTPS directly. Leave unset behind a proxy. |
-| `HTTP_REDIRECT_ADDR` | Optional, only with direct TLS. For example `:80`, to redirect plain HTTP to HTTPS. |
-
-## Deploying
-
-The binary embeds every template, stylesheet, and icon, so a deployment is one static
-file with no runtime assets and no database.
-
-### HTTPS
-
-The app is scheme agnostic: it sets no cookies, issues no redirects, and builds no
-absolute URLs. **On any platform that terminates TLS for you, there is nothing to
-change.** It serves plain HTTP on `$PORT` and reads `X-Forwarded-Proto` to decide
-whether to send HSTS.
-
-#### Railway
-
-Railway already provisions and renews certificates for both `*.up.railway.app` and any
-custom domain, so **HTTPS needs no configuration at all**. Connect the repository and
-Railway builds it with Railpack, which detects Go on its own. There is no build file to
-add: Railway injects `PORT`, which the server already honours, and the app binds all
-interfaces.
-
-`railway.json` only configures the deploy, not the build, so it applies whichever
-builder you use:
-
-- the health check points at `/healthz`, a cheap endpoint that does not render the
-  whole page on every poll;
-- `SIGTERM` drains in-flight requests before exit, so a redeploy does not cut off a
-  battle that is mid-resolution.
-
-Do **not** set `TLS_CERT` or `TLS_KEY` on Railway. TLS is terminated at Railway's edge
-and the container must speak plain HTTP; the server reads `X-Forwarded-Proto` to decide
-whether to send HSTS.
-
-> A `Dockerfile` in the repository **root** always takes priority on Railway and cannot
-> be overridden from `railway.json`. That is why the optional one lives in
-> `deploy/Dockerfile`, where it cannot hijack the Railpack build. Move it to the root
-> only if you deliberately want container builds.
-
-#### Containers
-
-The optional `deploy/Dockerfile` pins the Go toolchain and produces an ~18 MB
-`distroless/static` image running as a non-root user. Build it from the repository
-root:
-
-```sh
-docker build -f deploy/Dockerfile -t ti-resolver .
-docker run -p 8080:8080 ti-resolver
-```
-
-#### Serving TLS directly
-
-Only needed when this binary is itself exposed to the internet, for example on a VPS
-with no reverse proxy:
-
-```sh
-TLS_CERT=/etc/ti/fullchain.pem TLS_KEY=/etc/ti/privkey.pem \
-  PORT=443 HTTP_REDIRECT_ADDR=:80 ./ti-resolver
-```
-
-There is no built-in ACME client, which keeps the module dependency free. For automatic
-certificates, put Caddy in front and keep the app on plain HTTP.
-
-### Security headers
-
-Every response carries a strict `Content-Security-Policy` (`default-src 'none'`, no
-`unsafe-inline`, no `unsafe-eval`), plus `X-Content-Type-Options`, `Referrer-Policy`,
-and `Cross-Origin-Opener-Policy`. `Strict-Transport-Security` is sent only when the
-request actually arrived over TLS, directly or through a proxy, because browsers ignore
-it on plain HTTP anyway.
-
-The policy is verified in a real browser, not just asserted: htmx and hyperscript both
-run under it. Two things are load-bearing and should not be changed casually:
-
-- The htmx and hyperscript tags carry Subresource Integrity hashes and pin exact file
-  paths, so the CDN cannot silently serve different code.
-- `<meta name="htmx-config" content='{"includeIndicatorStyles":false}'>` stops htmx
-  injecting its own `<style>` element, which `style-src 'self'` would otherwise block.
-  This project styles `.htmx-request` itself, so nothing is lost.
-
-If you would rather not depend on a CDN at all, both libraries are permissively
-licensed (htmx is 0BSD, hyperscript is BSD-2-Clause), so you may vendor them into
-`static/` and tighten the policy to `script-src 'self'`. Unlike the artwork, that is
-legally straightforward.
+Open <http://localhost:8080>.
 
 ## Interface
 
@@ -110,7 +23,14 @@ Both sides sit side by side and are colour-coded throughout: the attacker is gol
 - The **Resolve activation** button sticks to the bottom of the viewport, so a long form never hides it.
 - The result log numbers every timing window and can be collapsed or expanded in one click.
 
-Everything is server-rendered. HTMX posts the form and swaps in the result; hyperscript drives the combobox, the tallies, and the casualty reorder list. There is no build step and no JavaScript bundle.
+## Reproducing a battle
+
+Every result prints the **dice seed** that produced it. Type that seed into the optional
+seed field and resolve again to replay the identical battle, roll for roll: useful for
+checking a disputed result, for reporting a rules bug with an exact reproduction, or for
+comparing what a different action card would have changed while holding the dice fixed.
+
+Leave the field empty, which is the normal case, and every resolution rolls fresh dice.
 
 ## Rules coverage
 
@@ -227,3 +147,19 @@ TI_ICON_DIR=./my-icons go run .
 Files are matched by faction identifier (the `data-value` in the dropdown, for example `clan-of-saar`) or unit identifier (`dreadnought`, `war_sun`, `pds`). `.svg`, `.png`, `.webp`, `.jpg`, and `.gif` are supported. Anything missing falls back to the built-in glyph, so a partial set is fine.
 
 The directory is read at runtime and is never embedded in the binary or committed. `icons/` is listed in `.gitignore` to make accidental commits harder.
+
+## Contributing
+
+Rules disagreements are the most valuable kind of issue. Include the seed printed with
+the result, both fleets, and the rule you expected to apply, and the exact battle can be
+replayed.
+
+```sh
+go test ./...
+```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Twilight Imperium and Prophecy of Kings are trademarks of
+Fantasy Flight Games; this is an unofficial fan tool with no affiliation or endorsement.
+Bundled third party components are listed in [NOTICE](NOTICE).

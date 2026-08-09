@@ -19,6 +19,12 @@
       </div>
     </div>
     {{if .Result.Retreated}}<p class="retreat-note">{{.Result.Retreated}} retreated. Its withdrawn ships left the system intact.</p>{{end}}
+    <div class="seed-row">
+      <span class="seed-label">Dice seed</span>
+      <code class="seed-value">{{.Seed}}</code>
+      <button type="button" class="ghost seed-replay" data-seed="{{.Seed}}">Replay this battle</button>
+      <small>Resolving again with this seed reproduces exactly these rolls.</small>
+    </div>
   </header>
 
   <div class="section-head">

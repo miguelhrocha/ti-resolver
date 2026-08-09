@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="TI Battle Resolver">
+  <title>TI Battle Resolver</title>
+  <rect width="64" height="64" rx="14" fill="#05070f"/>
+  <path d="M32 8 52 20v24L32 56 12 44V20Z" fill="none" stroke="#6ee7f2" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M32 20v24M22 26v12M42 26v12" stroke="#f5c45b" stroke-width="3" stroke-linecap="round"/>
+</svg>

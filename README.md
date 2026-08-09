@@ -81,15 +81,18 @@ Every other flagship uses its correct stat line; its non-combat ability is shown
 
 Combat-relevant faction abilities are modeled for:
 
-- **Sardakk N'orr** — Unrelenting
-- **The Universities of Jol-Nar** — Fragile
-- **The Mentak Coalition** — Ambush
-- **The L1Z1X Mindnet** — Harrow
+- **Sardakk N'orr** — Unrelenting, +1 to every combat roll
+- **The Universities of Jol-Nar** — Fragile, −1 to every combat roll
+- **The Mentak Coalition** — Ambush, up to 2 cruisers or destroyers fire before the first round
+- **The L1Z1X Mindnet** — Harrow, bombardment repeats after every round of ground combat, plus the Super-Dreadnought
 - **The Titans of Ul** — Hel-Titan PDS
 - **The Naalu Collective** — Hybrid Crystal Fighter
-- **The Federation of Sol** — Spec Ops
+- **The Federation of Sol** — Advanced Carrier, which has Sustain Damage, and Spec Ops infantry, which fight at 7+ and 6+ upgraded
 
-Other factions are selectable but currently contribute no combat modifier.
+Selecting a faction shows exactly what the resolver will apply on its own, and labels the
+flagship ability **Applied** or **Manual**, so it is always clear which parts of a faction
+you still have to adjudicate yourself. Other factions are selectable and roll their correct
+flagship stat line, but contribute no automatic combat modifier.
 
 ### Action cards and laws
 

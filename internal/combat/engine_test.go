@@ -633,3 +633,52 @@ func TestCasualtyOverrideIsValidated(t *testing.T) {
 		t.Fatal("expected a negative retreat round to be rejected")
 	}
 }
+
+// The Federation of Sol replaces two standard units, which is easy to break silently
+// because the override is applied in Profile rather than in the engine itself.
+func TestFederationOfSolUniqueUnits(t *testing.T) {
+	sol := Force{Faction: "federation-of-sol", Upgrades: map[UnitType]bool{}}
+	upgraded := Force{Faction: "federation-of-sol", Upgrades: map[UnitType]bool{Carrier: true, Infantry: true}}
+
+	carrier := Profile(sol, Carrier)
+	if carrier.Name != "Advanced Carrier" || !carrier.Sustain {
+		t.Errorf("Advanced Carrier = %q sustain=%v, want %q with Sustain Damage", carrier.Name, carrier.Sustain, "Advanced Carrier")
+	}
+	if !Profile(upgraded, Carrier).Sustain {
+		t.Error("Advanced Carrier II lost Sustain Damage")
+	}
+	// Spec Ops fights one better than standard infantry at both levels.
+	if got, want := Profile(sol, Infantry).Combat, BaseProfiles[Infantry].Combat-1; got != want {
+		t.Errorf("Spec Ops combat = %d, want %d", got, want)
+	}
+	if got, want := Profile(upgraded, Infantry).Combat, UpgradedProfiles[Infantry].Combat-1; got != want {
+		t.Errorf("Spec Ops II combat = %d, want %d", got, want)
+	}
+	if got := Profile(sol, Flagship); got.Name != "Genesis" || got.Combat != 5 || got.CombatDice != 2 {
+		t.Errorf("Genesis = %q combat %d x%d, want Genesis combat 5 x2", got.Name, got.Combat, got.CombatDice)
+	}
+	// A faction without an override must be untouched.
+	if Profile(Force{Faction: "arborec", Upgrades: map[UnitType]bool{}}, Carrier).Sustain {
+		t.Error("a standard Carrier must not have Sustain Damage")
+	}
+}
+
+// UniqueUnits drives the interface, so it has to agree with what Profile actually rolls.
+func TestUniqueUnitsDescribeTheRealProfiles(t *testing.T) {
+	notes := Factions["federation-of-sol"].UniqueUnits()
+	joined := strings.Join(notes, " | ")
+	for _, want := range []string{"Advanced Carrier replaces Carrier", "Sustain Damage", "Spec Ops replaces Infantry", "combat 7+"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("UniqueUnits() = %q, missing %q", joined, want)
+		}
+	}
+	if len(Factions["arborec"].UniqueUnits()) != 0 {
+		t.Error("a faction with no unique units must report none")
+	}
+	// Every faction that overrides units must describe them, or the interface lies.
+	for id, faction := range Factions {
+		if faction.unitOverride != nil && len(faction.UniqueUnits()) == 0 {
+			t.Errorf("%s overrides units but describes none", id)
+		}
+	}
+}

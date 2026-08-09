@@ -1118,3 +1118,41 @@ button.primary:hover { filter: brightness(1.08); }
   font-size: .76rem;
   line-height: 1.6;
 }
+
+/* -------------------------------------------------------------- faction notes */
+
+.faction-notes {
+  display: grid;
+  gap: .4rem;
+  margin-top: .5rem;
+  border-left: 2px solid var(--accent);
+  padding: .1rem 0 .1rem .6rem;
+}
+
+.faction-notes .applied {
+  display: flex;
+  gap: .5rem;
+  align-items: baseline;
+  margin: 0;
+  color: var(--muted);
+  font-size: .78rem;
+  line-height: 1.45;
+}
+
+.faction-notes .badge {
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: .05rem .45rem;
+  color: var(--faint);
+  font-size: .62rem;
+  font-weight: 700;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
+.faction-notes .badge.on {
+  border-color: rgb(110 231 168 / 55%);
+  background: rgb(110 231 168 / 12%);
+  color: var(--green);
+}

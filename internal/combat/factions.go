@@ -57,7 +57,58 @@ type Faction struct {
 	Abilities []string
 	Flagship  FlagshipProfile
 
+	// Applied lists the combat-relevant faction abilities the engine resolves on its
+	// own. Unique units are derived from unitOverride instead, so the two cannot drift.
+	Applied []string
+
 	unitOverride func(UnitProfile) UnitProfile
+}
+
+// UniqueUnits describes how a faction's units differ from the standard ones, derived
+// from the override itself so this can never disagree with what the engine rolls.
+func (f Faction) UniqueUnits() []string {
+	if f.unitOverride == nil {
+		return nil
+	}
+	var unique []string
+	for _, unit := range UnitOrder {
+		if unit == Flagship {
+			continue
+		}
+		base := BaseProfiles[unit]
+		changed := f.unitOverride(base)
+		var differences []string
+		if changed.Combat != base.Combat && changed.Combat > 0 {
+			differences = append(differences, "combat "+strconv.Itoa(changed.Combat)+"+")
+		}
+		if changed.Sustain && !base.Sustain {
+			differences = append(differences, "Sustain Damage")
+		}
+		if changed.AntiFighter != base.AntiFighter && changed.AntiFighter > 0 {
+			differences = append(differences, formatRoll("AFB", changed.AntiFighter, changed.AntiFighterDice))
+		}
+		if changed.Bombardment != base.Bombardment && changed.Bombardment > 0 {
+			differences = append(differences, formatRoll("Bombardment", changed.Bombardment, changed.BombardmentDice))
+		}
+		if changed.SpaceCannon != base.SpaceCannon && changed.SpaceCannon > 0 {
+			differences = append(differences, formatRoll("Space Cannon", changed.SpaceCannon, changed.SpaceCannonDice))
+		}
+		if len(differences) == 0 && changed.Name == base.Name {
+			continue
+		}
+		entry := changed.Name + " replaces " + base.Name
+		if len(differences) > 0 {
+			entry += " (" + strings.Join(differences, ", ") + ")"
+		}
+		unique = append(unique, entry)
+	}
+	return unique
+}
+
+// AppliedSummary is the one-line description the interface shows for the chosen
+// faction, covering everything the resolver handles without any manual adjustment.
+func (f Faction) AppliedSummary() string {
+	return strings.Join(append(append([]string{}, f.Applied...), f.UniqueUnits()...), " · ")
 }
 
 const (
@@ -133,7 +184,7 @@ var Factions = map[string]Faction{
 	},
 	"federation-of-sol": {
 		ID: "federation-of-sol", Name: "The Federation of Sol", Expansion: baseGame,
-		Abilities: []string{"Orbital Drop and Versatile improve infantry deployment."},
+		Abilities: []string{"Orbital Drop places 2 infantry on a controlled planet; Versatile gains an extra command token."},
 		Flagship: FlagshipProfile{
 			Name: "Genesis", Combat: 5, CombatDice: 2,
 			Ability: "Place 1 infantry from your reinforcements in this system at the end of each status phase.",
@@ -161,6 +212,7 @@ var Factions = map[string]Faction{
 	"l1z1x-mindnet": {
 		ID: "l1z1x-mindnet", Name: "The L1Z1X Mindnet", Expansion: baseGame,
 		Abilities: []string{"Harrow bombards the planet again after each round of ground combat."},
+		Applied:   []string{"Harrow repeats bombardment after every round of ground combat."},
 		Flagship: FlagshipProfile{
 			Name: "[0.0.1]", Combat: 5, CombatDice: 2, Modelled: true,
 			Ability: "Hits produced by this ship and your dreadnoughts must be assigned to non-fighter ships if able.",
@@ -183,6 +235,7 @@ var Factions = map[string]Faction{
 	"mentak-coalition": {
 		ID: "mentak-coalition", Name: "The Mentak Coalition", Expansion: baseGame,
 		Abilities: []string{"Ambush fires up to 2 cruisers or destroyers at the start of space combat."},
+		Applied:   []string{"Ambush fires up to 2 cruisers or destroyers before the first round."},
 		Flagship: FlagshipProfile{
 			Name: "Fourth Moon", Combat: 7, CombatDice: 2, Modelled: true,
 			Ability: "Other players' ships in this system cannot use Sustain Damage.",
@@ -230,6 +283,7 @@ var Factions = map[string]Faction{
 	"sardakk-norr": {
 		ID: "sardakk-norr", Name: "The Sardakk N'orr", Expansion: baseGame,
 		Abilities: []string{"Unrelenting applies +1 to all combat rolls."},
+		Applied:   []string{"Unrelenting adds +1 to every combat roll."},
 		Flagship: FlagshipProfile{
 			Name: "C'Morran N'orr", Combat: 6, CombatDice: 2, Modelled: true,
 			Ability: "Apply +1 to the results of your other ships' combat rolls in this system.",
@@ -261,6 +315,7 @@ var Factions = map[string]Faction{
 	"universities-of-jol-nar": {
 		ID: "universities-of-jol-nar", Name: "The Universities of Jol-Nar", Expansion: baseGame,
 		Abilities: []string{"Fragile applies -1 to all combat rolls.", "Brilliant re-rolls technology skips."},
+		Applied:   []string{"Fragile subtracts 1 from every combat roll."},
 		Flagship: FlagshipProfile{
 			Name: "J.N.S. Hylarim", Combat: 6, CombatDice: 2, Modelled: true,
 			Ability: "Each die that rolls a natural 9 or 10 produces 2 additional hits.",

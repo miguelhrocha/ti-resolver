@@ -162,7 +162,31 @@
            _="on click elsewhere send dismiss to me
               on dismiss
                 remove .open from me
-                set @aria-expanded of the first <.combo-trigger/> in me to 'false'">
+                set @aria-expanded of the first <.combo-trigger/> in me to 'false'
+              on click
+                set option to (the target of the event).closest('.combo-option')
+                if option is not null
+                  if the @data-value of option is ''
+                    add .hidden to #{{.Prefix}}-faction-notes
+                  else
+                    remove .hidden from #{{.Prefix}}-faction-notes
+                    set applied to the @data-applied of option
+                    if applied is '' or applied is null
+                      add .hidden to #{{.Prefix}}-applied-row
+                    else
+                      remove .hidden from #{{.Prefix}}-applied-row
+                      set #{{.Prefix}}-applied-text.textContent to applied
+                    end
+                    set #{{.Prefix}}-flagship-ability.textContent to the @data-flagship-ability of option
+                    if the @data-flagship-modelled of option is 'yes'
+                      set #{{.Prefix}}-flagship-badge.textContent to 'Applied'
+                      add .on to #{{.Prefix}}-flagship-badge
+                    else
+                      set #{{.Prefix}}-flagship-badge.textContent to 'Manual'
+                      remove .on from #{{.Prefix}}-flagship-badge
+                    end
+                  end
+                end">
         <input type="hidden" id="{{.Prefix}}-faction-value" name="{{.Prefix}}_faction" value="">
         <button type="button" class="control combo-trigger" aria-haspopup="listbox" aria-expanded="false"
                 _="on click
@@ -242,6 +266,9 @@
                     data-label="{{.Name}}" data-value="{{.ID}}" data-icon="#f-{{.ID}}" data-img="{{$icon}}"
                     data-search="{{lower .Name}} {{.ID}} {{lower .Flagship.Name}} {{lower .Expansion}}"
                     data-flagship="{{.Flagship.Name}}" data-flagship-stats="{{.Flagship.Stats}}"
+                    data-applied="{{.AppliedSummary}}"
+                    data-flagship-ability="{{.Flagship.Ability}}"
+                    data-flagship-modelled="{{if .Flagship.Modelled}}yes{{else}}no{{end}}"
                     _="on click
                          set #{{$.Prefix}}-faction-value.value to my @data-value
                          set #{{$.Prefix}}-faction-label.textContent to my @data-label
@@ -272,6 +299,16 @@
 
           <p class="combo-empty hidden" id="{{.Prefix}}-faction-empty">No faction matches that search.</p>
         </div>
+      </div>
+      <div class="faction-notes hidden" id="{{.Prefix}}-faction-notes">
+        <p class="applied hidden" id="{{.Prefix}}-applied-row">
+          <span class="badge on">Applied</span>
+          <span id="{{.Prefix}}-applied-text"></span>
+        </p>
+        <p class="applied" id="{{.Prefix}}-flagship-row">
+          <span class="badge" id="{{.Prefix}}-flagship-badge"></span>
+          <span id="{{.Prefix}}-flagship-ability"></span>
+        </p>
       </div>
     </div>
   </div>

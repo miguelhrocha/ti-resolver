@@ -518,6 +518,20 @@ img.glyph, img.unit-art, img.unit-chip { object-fit: contain; }
   letter-spacing: .08em;
 }
 
+/* A faction's own unit is worth spotting: it changes the odds and the name is unfamiliar.
+   The badge follows each side's accent, so it reads on both fleets. */
+.unique-mk {
+  color: var(--accent);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 0 .35rem;
+  font-size: .62rem;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.unit.unique .unit-art { opacity: 1; }
+
 .stats {
   display: flex;
   flex-wrap: wrap;
@@ -1119,27 +1133,51 @@ button.primary:hover { filter: brightness(1.08); }
   line-height: 1.6;
 }
 
-/* -------------------------------------------------------------- faction notes */
+/* ------------------------------------------------------------ faction effects */
 
-.faction-notes {
+.faction-effects {
   display: grid;
-  gap: .4rem;
-  margin-top: .5rem;
-  border-left: 2px solid var(--accent);
-  padding: .1rem 0 .1rem .6rem;
+  gap: .7rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.faction-notes .applied {
+.faction-effects > li {
+  border-left: 2px solid var(--line);
+  padding: .1rem 0 .1rem .7rem;
+}
+
+.faction-effect-head {
+  display: flex;
+  align-items: baseline;
+  gap: .45rem;
+  margin: 0 0 .3rem;
+  color: var(--text);
+  font-size: .84rem;
+}
+
+.side-tag {
+  color: var(--faint);
+  font-size: .64rem;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+
+.faction-effects .applied {
   display: flex;
   gap: .5rem;
   align-items: baseline;
-  margin: 0;
+  margin: .25rem 0 0;
   color: var(--muted);
   font-size: .78rem;
   line-height: 1.45;
 }
 
-.faction-notes .badge {
+.faction-effects .applied strong { color: var(--text); }
+
+.faction-effects .badge {
   flex: none;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -1151,7 +1189,8 @@ button.primary:hover { filter: brightness(1.08); }
   text-transform: uppercase;
 }
 
-.faction-notes .badge.on {
+/* Applied means the resolver already did it; anything else is on the players. */
+.faction-effects .badge.on {
   border-color: rgb(110 231 168 / 55%);
   background: rgb(110 231 168 / 12%);
   color: var(--green);

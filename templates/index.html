@@ -166,28 +166,14 @@
               on click
                 set option to (the target of the event).closest('.combo-option')
                 if option is not null
-                  if the @data-value of option is ''
-                    add .hidden to #{{.Prefix}}-faction-notes
-                  else
-                    remove .hidden from #{{.Prefix}}-faction-notes
-                    set applied to the @data-applied of option
-                    if applied is '' or applied is null
-                      add .hidden to #{{.Prefix}}-applied-row
-                    else
-                      remove .hidden from #{{.Prefix}}-applied-row
-                      set #{{.Prefix}}-applied-text.textContent to applied
-                    end
-                    set #{{.Prefix}}-flagship-ability.textContent to the @data-flagship-ability of option
-                    if the @data-flagship-modelled of option is 'yes'
-                      set #{{.Prefix}}-flagship-badge.textContent to 'Applied'
-                      add .on to #{{.Prefix}}-flagship-badge
-                    else
-                      set #{{.Prefix}}-flagship-badge.textContent to 'Manual'
-                      remove .on from #{{.Prefix}}-flagship-badge
-                    end
-                  end
+                  send factionchange to #{{.Prefix}}-faction-value
                 end">
-        <input type="hidden" id="{{.Prefix}}-faction-value" name="{{.Prefix}}_faction" value="">
+        <input type="hidden" id="{{.Prefix}}-faction-value" name="{{.Prefix}}_faction" value=""
+               hx-get="/battle/units?prefix={{.Prefix}}"
+               hx-trigger="factionchange"
+               hx-target="#{{.Prefix}}-units"
+               hx-swap="innerHTML"
+               hx-include="closest fieldset">
         <button type="button" class="control combo-trigger" aria-haspopup="listbox" aria-expanded="false"
                 _="on click
                      if #{{.Prefix}}-combo matches .open
@@ -249,8 +235,6 @@
                          remove .hidden from #{{.Prefix}}-faction-img
                          add .hidden to #{{.Prefix}}-faction-svg
                        end
-                       set #{{.Prefix}}-flagship-name.textContent to my @data-flagship
-                       set #{{.Prefix}}-flagship-stats.textContent to my @data-flagship-stats
                        send dismiss to #{{.Prefix}}-combo">
             {{if $noFactionIcon}}
               <img class="glyph" src="{{$noFactionIcon}}" alt="">
@@ -266,9 +250,6 @@
                     data-label="{{.Name}}" data-value="{{.ID}}" data-icon="#f-{{.ID}}" data-img="{{$icon}}"
                     data-search="{{lower .Name}} {{.ID}} {{lower .Flagship.Name}} {{lower .Expansion}}"
                     data-flagship="{{.Flagship.Name}}" data-flagship-stats="{{.Flagship.Stats}}"
-                    data-applied="{{.AppliedSummary}}"
-                    data-flagship-ability="{{.Flagship.Ability}}"
-                    data-flagship-modelled="{{if .Flagship.Modelled}}yes{{else}}no{{end}}"
                     _="on click
                          set #{{$.Prefix}}-faction-value.value to my @data-value
                          set #{{$.Prefix}}-faction-label.textContent to my @data-label
@@ -281,8 +262,6 @@
                            remove .hidden from #{{$.Prefix}}-faction-img
                            add .hidden to #{{$.Prefix}}-faction-svg
                          end
-                         set #{{$.Prefix}}-flagship-name.textContent to my @data-flagship
-                         set #{{$.Prefix}}-flagship-stats.textContent to my @data-flagship-stats
                          send dismiss to #{{$.Prefix}}-combo">
               {{if $icon}}
                 <img class="glyph" src="{{$icon}}" alt="">
@@ -300,16 +279,6 @@
           <p class="combo-empty hidden" id="{{.Prefix}}-faction-empty">No faction matches that search.</p>
         </div>
       </div>
-      <div class="faction-notes hidden" id="{{.Prefix}}-faction-notes">
-        <p class="applied hidden" id="{{.Prefix}}-applied-row">
-          <span class="badge on">Applied</span>
-          <span id="{{.Prefix}}-applied-text"></span>
-        </p>
-        <p class="applied" id="{{.Prefix}}-flagship-row">
-          <span class="badge" id="{{.Prefix}}-flagship-badge"></span>
-          <span id="{{.Prefix}}-flagship-ability"></span>
-        </p>
-      </div>
     </div>
   </div>
 
@@ -323,23 +292,10 @@
                  end
                  send tally to closest <fieldset/>">Clear counts</button>
   </div>
-  <div class="unit-grid">
-    {{range .ShipOrder}}
-      {{template "unit-input" (unitInput $.Prefix . "ship" (index $.Profiles .))}}
-    {{end}}
+  <div id="{{.Prefix}}-units"
+       _="on htmx:afterSwap send tally to closest <fieldset/>">
+    {{template "unit-groups" .}}
   </div>
-
-  <div class="section-head">
-    <h3>Ground forces and PDS</h3>
-    <span class="rule"></span>
-    <span class="tag">PoK</span>
-  </div>
-  <div class="unit-grid">
-    {{range .GroundOrder}}
-      {{template "unit-input" (unitInput $.Prefix . "ground" (index $.Profiles .))}}
-    {{end}}
-  </div>
-  <p class="field-help">PDS units fire Space Cannon Offense. Defending PDS units also fire Space Cannon Defense during invasion.</p>
 
   <div class="section-head">
     <h3>Technology</h3>
@@ -445,21 +401,40 @@
 </fieldset>
 {{end}}
 
+{{define "unit-groups"}}
+  <div class="unit-grid">
+    {{range .ShipOrder}}
+      {{template "unit-input" (unitInput $.Prefix . "ship" $.Force)}}
+    {{end}}
+  </div>
+
+  <div class="section-head">
+    <h3>Ground forces and PDS</h3>
+    <span class="rule"></span>
+    <span class="tag">PoK</span>
+  </div>
+  <div class="unit-grid">
+    {{range .GroundOrder}}
+      {{template "unit-input" (unitInput $.Prefix . "ground" $.Force)}}
+    {{end}}
+  </div>
+  <p class="field-help">PDS units fire Space Cannon Offense. Defending PDS units also fire Space Cannon Defense during invasion.</p>
+{{end}}
+
 {{define "unit-input"}}
-<div class="unit">
+<div class="unit{{if .Unique}} unique{{end}}">
   <label class="unit-main">
-    {{$art := unitIcon .Unit}}
-    {{if $art}}
-      <img class="unit-art" src="{{$art}}" alt="">
+    {{if .Image}}
+      <img class="unit-art" src="{{.Image}}" alt="">
     {{else}}
-      <svg class="unit-art" aria-hidden="true"><use href="#u-{{.Unit}}"></use></svg>
+      <svg class="unit-art" aria-hidden="true"><use href="{{.IconRef}}"></use></svg>
     {{end}}
     <span class="unit-text">
-      {{if eq .Unit "flagship"}}
-        <strong id="{{.Prefix}}-flagship-name">{{genericFlagship}}</strong>
-        <span class="stats" id="{{.Prefix}}-flagship-stats">Combat 7+ ×2 · Sustain Damage</span>
+      {{if and (eq .Unit "flagship") (not .Unique)}}
+        <strong>{{genericFlagship}}</strong>
+        <span class="stats"><span class="stat">2× combat 7+</span><span class="stat sustain">Sustain Damage</span></span>
       {{else}}
-        <strong>{{.Profile.Name}} <span class="mk">I</span></strong>
+        <strong>{{.Profile.Name}}{{if .Profile.CanUpgrade}} <span class="mk">I</span>{{end}}{{if .Unique}} <span class="mk unique-mk" title="Faction specific unit">unique</span>{{end}}</strong>
         <span class="stats">
           {{if .Profile.Combat}}<span class="stat">{{.Profile.CombatDice}}× combat {{.Profile.Combat}}+</span>{{end}}
           {{if .Profile.AntiFighter}}<span class="stat">AFB {{.Profile.AntiFighter}}+ ×{{.Profile.AntiFighterDice}}</span>{{end}}
@@ -470,18 +445,19 @@
       {{end}}
     </span>
     <input class="control count" type="number" data-group="{{.Group}}"
-           name="{{.Prefix}}_{{.Unit}}" value="0" min="0" max="99"
+           name="{{.Prefix}}_{{.Unit}}" value="{{.Count}}" min="0" max="99"
            aria-label="{{.Profile.Name}} count">
   </label>
   {{if .Profile.CanUpgrade}}
     <label class="upgrade">
-      <input type="checkbox" name="{{.Prefix}}_upgrade_{{.Unit}}">
+      <input type="checkbox" name="{{.Prefix}}_upgrade_{{.Unit}}"{{if .Upgraded}} checked{{end}}>
       <span class="upgrade-text">
-        <strong>Upgrade to II</strong>
+        <strong>Upgrade to {{.UpgradeProfile.Name}} II</strong>
         <span class="stats">
           {{if .UpgradeProfile.Combat}}<span class="stat">Combat {{.UpgradeProfile.Combat}}+</span>{{end}}
           {{if .UpgradeProfile.AntiFighter}}<span class="stat">AFB {{.UpgradeProfile.AntiFighter}}+ ×{{.UpgradeProfile.AntiFighterDice}}</span>{{end}}
           {{if .UpgradeProfile.SpaceCannon}}<span class="stat">Space Cannon {{.UpgradeProfile.SpaceCannon}}+</span>{{end}}
+          {{if .UpgradeProfile.Bombardment}}<span class="stat">Bombardment {{.UpgradeProfile.Bombardment}}+ ×{{.UpgradeProfile.BombardmentDice}}</span>{{end}}
           {{if .UpgradeProfile.Sustain}}<span class="stat sustain">Sustain Damage</span>{{end}}
         </span>
       </span>

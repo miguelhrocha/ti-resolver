@@ -81,18 +81,38 @@ Every other flagship uses its correct stat line; its non-combat ability is shown
 
 Combat-relevant faction abilities are modeled for:
 
-- **Sardakk N'orr** — Unrelenting, +1 to every combat roll
+- **The Sardakk N'orr** — Unrelenting, +1 to every combat roll
 - **The Universities of Jol-Nar** — Fragile, −1 to every combat roll
 - **The Mentak Coalition** — Ambush, up to 2 cruisers or destroyers fire before the first round
-- **The L1Z1X Mindnet** — Harrow, bombardment repeats after every round of ground combat, plus the Super-Dreadnought
-- **The Titans of Ul** — Hel-Titan PDS
-- **The Naalu Collective** — Hybrid Crystal Fighter
-- **The Federation of Sol** — Advanced Carrier, which has Sustain Damage, and Spec Ops infantry, which fight at 7+ and 6+ upgraded
+- **The L1Z1X Mindnet** — Harrow, bombardment repeats after every round of ground combat
 
-Selecting a faction shows exactly what the resolver will apply on its own, and labels the
-flagship ability **Applied** or **Manual**, so it is always clear which parts of a faction
-you still have to adjudicate yourself. Other factions are selectable and roll their correct
-flagship stat line, but contribute no automatic combat modifier.
+### Faction-specific units
+
+Choosing a faction redraws its fleet with the units that faction actually fields: the name,
+the stat line and the icon all change, and the row is marked **unique**. Several unique units
+only arrive as a technology, so they appear on the *Upgrade to II* line rather than replacing
+the starting unit.
+
+| Faction | Unique unit | Difference |
+| --- | --- | --- |
+| The Arborec | Letani Warrior | Infantry, identical in combat |
+| The Argent Flight | Strike Wing Alpha I / II | Destroyer that fights at 8+, or 7+ upgraded |
+| The Embers of Muaat | Prototype War Sun | War Sun, identical in combat |
+| The Federation of Sol | Spec Ops I / II | Infantry that fights at 7+, or 6+ upgraded |
+| The Federation of Sol | Advanced Carrier II *(upgrade)* | Carrier that gains Sustain Damage |
+| The L1Z1X Mindnet | Super-Dreadnought II *(upgrade)* | Fights at 4+ and bombards at 4+ |
+| The Naalu Collective | Hybrid Crystal Fighter I / II | Fighter that fights at 8+, or 7+ upgraded |
+| The Sardakk N'orr | Exotrireme I / II | Dreadnought that bombards at 4+ with 2 dice |
+| The Titans of Ul | Hel-Titan I / II | PDS that fights at 7+ (6+ upgraded), sustains damage, and fights as a ground force |
+| The Titans of Ul | Saturn Engine II *(upgrade)* | Cruiser that gains Sustain Damage |
+
+Unrelenting raises combat rolls only, so a Sardakk Exotrireme still bombards at 4+.
+
+Every resolved battle ends with a **Faction effects** section listing what each side's
+faction contributed on its own, and labelling each flagship ability **Applied** or
+**Manual**, so it is always clear which parts of a faction you still have to adjudicate
+yourself. Other factions are selectable and roll their correct flagship stat line, but
+contribute no automatic combat modifier.
 
 ### Action cards and laws
 
@@ -141,13 +161,17 @@ my-icons/
     clan-of-saar.svg
   units/
     dreadnought.png
+    sardakk-norr-dreadnought.png
 ```
 
 ```sh
 TI_ICON_DIR=./my-icons go run .
 ```
 
-Files are matched by faction identifier (the `data-value` in the dropdown, for example `clan-of-saar`) or unit identifier (`dreadnought`, `war_sun`, `pds`). `.svg`, `.png`, `.webp`, `.jpg`, and `.gif` are supported. Anything missing falls back to the built-in glyph, so a partial set is fine.
+Files are matched by faction identifier (the `data-value` in the dropdown, for example `clan-of-saar`) or unit identifier (`dreadnought`, `war_sun`, `pds`). Naming a unit file `<faction>-<unit>` gives that faction's unique unit its own art, so `units/sardakk-norr-dreadnought.png` is used for the Exotrireme. `.svg`, `.png`, `.webp`, `.jpg`, and `.gif` are supported.
+
+Anything missing falls back in order: faction-specific unit art, then the faction glyph for a
+unique unit, then the generic unit glyph. A partial set is fine.
 
 The directory is read at runtime and is never embedded in the binary or committed. `icons/` is listed in `.gitignore` to make accidental commits harder.
 

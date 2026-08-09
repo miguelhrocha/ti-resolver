@@ -36,6 +36,7 @@ type forceData struct {
 	ShipOrder      []combat.UnitType
 	GroundOrder    []combat.UnitType
 	Profiles       map[combat.UnitType]combat.UnitProfile
+	Force          combat.Force
 	Factions       []combat.Faction
 	Technologies   []combat.Technology
 	Categories     []combat.ModifierCategory
@@ -51,6 +52,21 @@ type resultData struct {
 	Result   combat.Result
 	Profiles map[combat.UnitType]combat.UnitProfile
 	Seed     int64
+	// Factions records what each side's faction contributed, so the parts a visitor
+	// still has to adjudicate by hand are stated next to the outcome they affect
+	// rather than cluttering the form before anything has been rolled.
+	Factions []factionNoteData
+}
+
+type factionNoteData struct {
+	Side    string
+	Faction string
+	// Applied is empty when the faction has no automatic combat rule.
+	Applied string
+	// Flagship is only reported when the side actually fielded one.
+	Flagship         string
+	FlagshipAbility  string
+	FlagshipModelled bool
 }
 
 type errorData struct {
@@ -64,6 +80,15 @@ type unitInputData struct {
 	Group          string
 	Profile        combat.UnitProfile
 	UpgradeProfile combat.UnitProfile
+	Count          int
+	Upgraded       bool
+	// Unique marks a unit the chosen faction replaces, which is what earns it the
+	// faction glyph instead of the generic one.
+	Unique bool
+	// Image is a URL when operator supplied artwork exists, otherwise empty and
+	// IconRef names a built-in sprite.
+	Image   string
+	IconRef string
 }
 
 type phaseSideData struct {
@@ -97,11 +122,37 @@ func New(templatesFS, staticFS, iconsFS fs.FS) (*App, error) {
 		"unitIcon":        func(unit combat.UnitType) string { return iconIndex["units/"+string(unit)] },
 		"genericFlagship": func() string { return genericFlagship },
 		"lower":           strings.ToLower,
-		"unitInput": func(prefix string, unit combat.UnitType, group string, profile combat.UnitProfile) unitInputData {
-			return unitInputData{
-				Prefix: prefix, Unit: unit, Group: group, Profile: profile,
-				UpgradeProfile: combat.UpgradedProfiles[unit],
+		// unitInput resolves a unit row against the force that is actually selected, so
+		// the name, the statistics and the icon all come from the same engine call that
+		// will roll the dice. Levels are read explicitly rather than from the force so a
+		// row can show its level I profile and its level II upgrade side by side.
+		"unitInput": func(prefix string, unit combat.UnitType, group string, force combat.Force) unitInputData {
+			profile := combat.Profile(atLevel(force, unit, false), unit)
+			upgrade := combat.Profile(atLevel(force, unit, true), unit)
+			standard := combat.BaseProfiles[unit]
+			unique := force.Faction != "" && (profile.Name != standard.Name || upgrade.Name != standard.Name)
+			data := unitInputData{
+				Prefix: prefix, Unit: unit, Group: group,
+				Profile: profile, UpgradeProfile: upgrade,
+				Count: force.Units[unit], Upgraded: force.Upgrades[unit],
+				Unique: unique,
 			}
+			// Faction specific artwork wins, then the faction glyph for a unique unit,
+			// then the generic unit art.
+			if image := iconIndex["units/"+force.Faction+"-"+string(unit)]; image != "" {
+				data.Image = image
+			} else if unique {
+				if image := iconIndex["factions/"+force.Faction]; image != "" {
+					data.Image = image
+				} else {
+					data.IconRef = "#f-" + force.Faction
+				}
+			} else if image := iconIndex["units/"+string(unit)]; image != "" {
+				data.Image = image
+			} else {
+				data.IconRef = "#u-" + string(unit)
+			}
+			return data
 		},
 		"phaseSide": func(label string, side combat.PhaseSide, names map[combat.UnitType]string) phaseSideData {
 			return phaseSideData{Label: label, Side: side, Names: names}
@@ -166,6 +217,7 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", a.index)
 	mux.HandleFunc("POST /battle/resolve", a.resolve)
+	mux.HandleFunc("GET /battle/units", a.unitRows)
 	mux.HandleFunc("GET /healthz", health)
 	mux.HandleFunc("GET /robots.txt", robots)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
@@ -246,11 +298,52 @@ func servedOverTLS(r *http.Request) bool {
 	return strings.EqualFold(strings.TrimSpace(proto), "https")
 }
 
+// atLevel returns a copy of the force with one unit pinned to a level, so a row can ask
+// the engine for both the level I and the level II profile without disturbing the
+// selections the visitor has actually made.
+func atLevel(force combat.Force, unit combat.UnitType, upgraded bool) combat.Force {
+	pinned := force
+	pinned.Upgrades = map[combat.UnitType]bool{unit: upgraded}
+	return pinned
+}
+
+// unitRows re-renders one side's unit rows for the faction now selected. It exists so
+// unit names, statistics and icons keep coming from the engine rather than being
+// duplicated in the browser, where they would drift from what the dice actually use.
+func (a *App) unitRows(w http.ResponseWriter, r *http.Request) {
+	prefix := r.URL.Query().Get("prefix")
+	if prefix != "attacker" && prefix != "defender" {
+		a.renderError(w, http.StatusBadRequest, "Unknown side", "That side does not exist.")
+		return
+	}
+	force, err := parseForce(r, prefix, prefix)
+	if err != nil {
+		// A malformed count must not blank the fleet: keep the faction and let the
+		// resolve step report the problem, which is where it can be acted on.
+		force = combat.Force{
+			Faction:  r.FormValue(prefix + "_faction"),
+			Units:    map[combat.UnitType]int{},
+			Upgrades: map[combat.UnitType]bool{},
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := a.templates.ExecuteTemplate(w, "unit-groups", forceData{
+		Prefix:      prefix,
+		ShipOrder:   combat.ShipOrder,
+		GroundOrder: combat.GroundOrder,
+		Profiles:    combat.BaseProfiles,
+		Force:       force,
+	}); err != nil {
+		a.renderError(w, http.StatusInternalServerError, "Render failed", "The fleet could not be redrawn.")
+	}
+}
+
 func (a *App) index(w http.ResponseWriter, _ *http.Request) {
 	base := forceData{
 		ShipOrder:      combat.ShipOrder,
 		GroundOrder:    combat.GroundOrder,
 		Profiles:       combat.BaseProfiles,
+		Force:          combat.Force{Units: map[combat.UnitType]int{}, Upgrades: map[combat.UnitType]bool{}},
 		Factions:       combat.SortedFactions(),
 		Technologies:   combat.SortedTechnologies(),
 		Categories:     combat.ModifierCategories(),
@@ -311,9 +404,44 @@ func (a *App) resolve(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.templates.ExecuteTemplate(w, "result.html", resultData{
 		Result: result, Profiles: combat.BaseProfiles, Seed: seed,
+		Factions: factionNotes(battle),
 	}); err != nil {
 		http.Error(w, "render result", http.StatusInternalServerError)
 	}
+}
+
+// factionNotes summarises each side's faction for the result. A side with no faction, no
+// automatic rule and no flagship contributes nothing and is left out entirely.
+func factionNotes(battle combat.Battle) []factionNoteData {
+	var notes []factionNoteData
+	for _, side := range []struct {
+		label string
+		force combat.Force
+	}{
+		{"Attacker", battle.Attacker},
+		{"Defender", battle.Defender},
+	} {
+		faction, ok := combat.Factions[side.force.Faction]
+		if !ok {
+			continue
+		}
+		note := factionNoteData{
+			Side:    side.label,
+			Faction: faction.Name,
+			Applied: faction.AppliedSummary(),
+		}
+		// A flagship ability is only worth reporting when a flagship took part.
+		if side.force.Units[combat.Flagship] > 0 {
+			note.Flagship = faction.Flagship.Name
+			note.FlagshipAbility = faction.Flagship.Ability
+			note.FlagshipModelled = faction.Flagship.Modelled
+		}
+		if note.Applied == "" && note.Flagship == "" {
+			continue
+		}
+		notes = append(notes, note)
+	}
+	return notes
 }
 
 // renderError replies with the same styled card the results use. htmx refuses to swap a

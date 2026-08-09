@@ -98,7 +98,7 @@ var UpgradedProfiles = map[UnitType]UnitProfile{
 	},
 	Carrier: {
 		Type: Carrier, Name: "Carrier", Level: 2, Combat: 9, CombatDice: 1,
-		Sustain: true, Casualty: 60, Ship: true, CanUpgrade: true,
+		Casualty: 60, Ship: true, CanUpgrade: true,
 	},
 	Dreadnought: {
 		Type: Dreadnought, Name: "Dreadnought", Level: 2, Combat: 5, CombatDice: 1,

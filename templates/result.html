@@ -58,6 +58,30 @@
     </section>
   </div>
 
+  {{if .Factions}}
+    <div class="section-head">
+      <h3>Faction effects</h3>
+      <span class="rule"></span>
+    </div>
+    <p class="field-help">What each faction contributed on its own, and what is left for you to adjudicate at the table.</p>
+    <ul class="faction-effects">
+      {{range .Factions}}
+        <li>
+          <p class="faction-effect-head"><span class="side-tag">{{.Side}}</span> <strong>{{.Faction}}</strong></p>
+          {{if .Applied}}
+            <p class="applied"><span class="badge on">Applied</span> <span>{{.Applied}}</span></p>
+          {{end}}
+          {{if .Flagship}}
+            <p class="applied">
+              <span class="badge{{if .FlagshipModelled}} on{{end}}">{{if .FlagshipModelled}}Applied{{else}}Manual{{end}}</span>
+              <span><strong>{{.Flagship}}</strong> — {{.FlagshipAbility}}</span>
+            </p>
+          {{end}}
+        </li>
+      {{end}}
+    </ul>
+  {{end}}
+
   <div class="section-head">
     <h3>Timing windows</h3>
     <span class="rule"></span>

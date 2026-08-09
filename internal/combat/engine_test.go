@@ -636,30 +636,122 @@ func TestCasualtyOverrideIsValidated(t *testing.T) {
 
 // The Federation of Sol replaces two standard units, which is easy to break silently
 // because the override is applied in Profile rather than in the engine itself.
-func TestFederationOfSolUniqueUnits(t *testing.T) {
-	sol := Force{Faction: "federation-of-sol", Upgrades: map[UnitType]bool{}}
-	upgraded := Force{Faction: "federation-of-sol", Upgrades: map[UnitType]bool{Carrier: true, Infantry: true}}
+// Every unique unit, at both levels. The level matters: several unique units only
+// arrive as a technology, and claiming them from the start would inflate the fleet.
+func TestFactionUniqueUnitProfiles(t *testing.T) {
+	tests := []struct {
+		faction  string
+		unit     UnitType
+		upgraded bool
+		name     string
+		combat   int
+		sustain  bool
+		check    func(*testing.T, UnitProfile)
+	}{
+		// Advanced Carrier II is a technology, so Sol starts with a plain carrier.
+		{faction: "federation-of-sol", unit: Carrier, name: "Carrier", combat: 9, sustain: false},
+		{faction: "federation-of-sol", unit: Carrier, upgraded: true, name: "Advanced Carrier", combat: 9, sustain: true},
+		{faction: "federation-of-sol", unit: Infantry, name: "Spec Ops", combat: 7},
+		{faction: "federation-of-sol", unit: Infantry, upgraded: true, name: "Spec Ops", combat: 6},
 
-	carrier := Profile(sol, Carrier)
-	if carrier.Name != "Advanced Carrier" || !carrier.Sustain {
-		t.Errorf("Advanced Carrier = %q sustain=%v, want %q with Sustain Damage", carrier.Name, carrier.Sustain, "Advanced Carrier")
+		// Super-Dreadnought II fights and bombards one better; the level I unit is standard.
+		{faction: "l1z1x-mindnet", unit: Dreadnought, name: "Dreadnought", combat: 5, sustain: true},
+		{faction: "l1z1x-mindnet", unit: Dreadnought, upgraded: true, name: "Super-Dreadnought", combat: 4, sustain: true,
+			check: func(t *testing.T, p UnitProfile) {
+				if p.Bombardment != 4 || p.BombardmentDice != 1 {
+					t.Errorf("Super-Dreadnought II bombardment = %d+ x%d, want 4+ x1", p.Bombardment, p.BombardmentDice)
+				}
+			}},
+
+		// Saturn Engine II is a technology; the Titans' starting cruiser is standard.
+		{faction: "titans-of-ul", unit: Cruiser, name: "Cruiser", combat: 7, sustain: false},
+		{faction: "titans-of-ul", unit: Cruiser, upgraded: true, name: "Saturn Engine", combat: 6, sustain: true},
+		{faction: "titans-of-ul", unit: PDS, name: "Hel-Titan", combat: 7, sustain: true,
+			check: func(t *testing.T, p UnitProfile) {
+				if !p.GroundForce {
+					t.Error("Hel-Titan must fight as a ground force")
+				}
+			}},
+
+		{faction: "naalu-collective", unit: Fighter, name: "Hybrid Crystal Fighter", combat: 8},
+		{faction: "naalu-collective", unit: Fighter, upgraded: true, name: "Hybrid Crystal Fighter", combat: 7},
+
+		// The Exotrireme is unique from the start and trades one bombardment die for two better ones.
+		{faction: "sardakk-norr", unit: Dreadnought, name: "Exotrireme", combat: 5, sustain: true,
+			check: func(t *testing.T, p UnitProfile) {
+				if p.Bombardment != 4 || p.BombardmentDice != 2 {
+					t.Errorf("Exotrireme bombardment = %d+ x%d, want 4+ x2", p.Bombardment, p.BombardmentDice)
+				}
+			}},
+		{faction: "sardakk-norr", unit: Dreadnought, upgraded: true, name: "Exotrireme", combat: 5, sustain: true},
+
+		// Strike Wing Alpha fights better at both levels but barrages like a standard destroyer.
+		{faction: "argent-flight", unit: Destroyer, name: "Strike Wing Alpha", combat: 8,
+			check: func(t *testing.T, p UnitProfile) {
+				if p.AntiFighter != 9 || p.AntiFighterDice != 2 {
+					t.Errorf("Strike Wing Alpha AFB = %d+ x%d, want 9+ x2", p.AntiFighter, p.AntiFighterDice)
+				}
+			}},
+		{faction: "argent-flight", unit: Destroyer, upgraded: true, name: "Strike Wing Alpha", combat: 7,
+			check: func(t *testing.T, p UnitProfile) {
+				if p.AntiFighter != 6 || p.AntiFighterDice != 3 {
+					t.Errorf("Strike Wing Alpha II AFB = %d+ x%d, want 6+ x3", p.AntiFighter, p.AntiFighterDice)
+				}
+			}},
+
+		// These two differ only in name; their combat profile must stay standard.
+		{faction: "embers-of-muaat", unit: WarSun, name: "Prototype War Sun", combat: 3, sustain: true},
+		{faction: "arborec", unit: Infantry, name: "Letani Warrior", combat: 8},
+		{faction: "arborec", unit: Infantry, upgraded: true, name: "Letani Warrior", combat: 7},
 	}
-	if !Profile(upgraded, Carrier).Sustain {
-		t.Error("Advanced Carrier II lost Sustain Damage")
+
+	for _, test := range tests {
+		level := "I"
+		if test.upgraded {
+			level = "II"
+		}
+		t.Run(test.faction+"/"+string(test.unit)+"/"+level, func(t *testing.T) {
+			force := Force{Faction: test.faction, Upgrades: map[UnitType]bool{test.unit: test.upgraded}}
+			profile := Profile(force, test.unit)
+			if profile.Name != test.name {
+				t.Errorf("name = %q, want %q", profile.Name, test.name)
+			}
+			if profile.Combat != test.combat {
+				t.Errorf("combat = %d+, want %d+", profile.Combat, test.combat)
+			}
+			if profile.Sustain != test.sustain {
+				t.Errorf("sustain = %v, want %v", profile.Sustain, test.sustain)
+			}
+			if test.check != nil {
+				test.check(t, profile)
+			}
+		})
 	}
-	// Spec Ops fights one better than standard infantry at both levels.
-	if got, want := Profile(sol, Infantry).Combat, BaseProfiles[Infantry].Combat-1; got != want {
-		t.Errorf("Spec Ops combat = %d, want %d", got, want)
-	}
-	if got, want := Profile(upgraded, Infantry).Combat, UpgradedProfiles[Infantry].Combat-1; got != want {
-		t.Errorf("Spec Ops II combat = %d, want %d", got, want)
-	}
+}
+
+func TestFederationOfSolFlagship(t *testing.T) {
+	sol := Force{Faction: "federation-of-sol", Upgrades: map[UnitType]bool{}}
 	if got := Profile(sol, Flagship); got.Name != "Genesis" || got.Combat != 5 || got.CombatDice != 2 {
 		t.Errorf("Genesis = %q combat %d x%d, want Genesis combat 5 x2", got.Name, got.Combat, got.CombatDice)
 	}
-	// A faction without an override must be untouched.
-	if Profile(Force{Faction: "arborec", Upgrades: map[UnitType]bool{}}, Carrier).Sustain {
-		t.Error("a standard Carrier must not have Sustain Damage")
+}
+
+// A faction with no override of its own must roll exactly the standard profile.
+func TestFactionsWithoutOverridesUseStandardProfiles(t *testing.T) {
+	plain := Force{Faction: "yin-brotherhood", Upgrades: map[UnitType]bool{}}
+	for _, unit := range UnitOrder {
+		if unit == Flagship {
+			continue
+		}
+		if got, want := Profile(plain, unit), BaseProfiles[unit]; got.Name != want.Name || got.Combat != want.Combat || got.Sustain != want.Sustain {
+			t.Errorf("%s = %q combat %d sustain %v, want %q combat %d sustain %v",
+				unit, got.Name, got.Combat, got.Sustain, want.Name, want.Combat, want.Sustain)
+		}
+	}
+	// Carrier II is a movement and capacity upgrade; only Sol's version sustains damage.
+	upgraded := Force{Faction: "yin-brotherhood", Upgrades: map[UnitType]bool{Carrier: true}}
+	if Profile(upgraded, Carrier).Sustain {
+		t.Error("a standard Carrier II must not have Sustain Damage")
 	}
 }
 
@@ -667,13 +759,17 @@ func TestFederationOfSolUniqueUnits(t *testing.T) {
 func TestUniqueUnitsDescribeTheRealProfiles(t *testing.T) {
 	notes := Factions["federation-of-sol"].UniqueUnits()
 	joined := strings.Join(notes, " | ")
-	for _, want := range []string{"Advanced Carrier replaces Carrier", "Sustain Damage", "Spec Ops replaces Infantry", "combat 7+"} {
+	for _, want := range []string{"Advanced Carrier II replaces Carrier II", "Sustain Damage", "Spec Ops I replaces Infantry I", "combat 7+"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("UniqueUnits() = %q, missing %q", joined, want)
 		}
 	}
-	if len(Factions["arborec"].UniqueUnits()) != 0 {
+	if len(Factions["yin-brotherhood"].UniqueUnits()) != 0 {
 		t.Error("a faction with no unique units must report none")
+	}
+	// An upgrade-only unit must be named with its mark so nobody fields it from the start.
+	if joined := strings.Join(Factions["titans-of-ul"].UniqueUnits(), " | "); !strings.Contains(joined, "Saturn Engine II replaces Cruiser II") {
+		t.Errorf("UniqueUnits() = %q, want the Saturn Engine marked as an upgrade", joined)
 	}
 	// Every faction that overrides units must describe them, or the interface lies.
 	for id, faction := range Factions {

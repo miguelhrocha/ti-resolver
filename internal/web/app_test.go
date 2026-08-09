@@ -130,8 +130,8 @@ func TestFactionOptionsCarrySearchAndFlagshipData(t *testing.T) {
 	for _, want := range []string{
 		`data-search="the clan of saar clan-of-saar son of ragh base"`,
 		`data-flagship-stats="Combat 5&#43; ×2 · AFB 6&#43; ×4 · Sustain Damage"`,
-		`id="attacker-flagship-name"`,
-		`id="defender-flagship-stats"`,
+		`id="attacker-units"`,
+		`hx-get="/battle/units?prefix=defender"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("index page is missing %q", want)
@@ -194,7 +194,9 @@ func TestResultNamesFactionSpecificUnits(t *testing.T) {
 		"defender_faction":  {"titans-of-ul"},
 		"defender_flagship": {"1"},
 		"defender_cruiser":  {"1"},
-		"defender_fighter":  {"2"},
+		// Saturn Engine II is a technology, so the upgrade is what names the cruiser.
+		"defender_upgrade_cruiser": {"on"},
+		"defender_fighter":         {"2"},
 	}
 	request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -527,4 +529,162 @@ func resolveBody(t *testing.T, handler http.Handler, form string) string {
 		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body.String())
 	}
 	return recorder.Body.String()
+}
+
+// The fleet rows are the only place a visitor sees what a unit is called before rolling,
+// so they have to name the faction's own units and keep the counts already entered.
+func TestUnitRowsFollowTheSelectedFaction(t *testing.T) {
+	tests := []struct {
+		name   string
+		query  string
+		want   []string
+		absent []string
+	}{
+		{
+			name:  "no faction shows standard units",
+			query: "prefix=attacker",
+			want:  []string{"Dreadnought", "Choose a faction to load its flagship", `href="#u-dreadnought"`},
+		},
+		{
+			name:  "unique units are named and take the faction glyph",
+			query: "prefix=attacker&attacker_faction=sardakk-norr",
+			want: []string{
+				"Exotrireme", "Bombardment 4+ ×2", "C&#39;Morran N&#39;orr",
+				`href="#f-sardakk-norr"`,
+			},
+		},
+		{
+			name:   "an upgrade only unit keeps its standard name at level I",
+			query:  "prefix=defender&defender_faction=titans-of-ul",
+			want:   []string{"Upgrade to Saturn Engine II", "Hel-Titan"},
+			absent: []string{"<strong>Saturn Engine"},
+		},
+		{
+			name:  "counts and upgrades already entered survive the redraw",
+			query: "prefix=attacker&attacker_faction=argent-flight&attacker_destroyer=3&attacker_upgrade_destroyer=on",
+			want:  []string{"Strike Wing Alpha", `value="3"`, "checked"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/battle/units?"+test.query, nil)
+			newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+			}
+			body := recorder.Body.String()
+			for _, want := range test.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("unit rows are missing %q", want)
+				}
+			}
+			for _, absent := range test.absent {
+				if strings.Contains(body, absent) {
+					t.Errorf("unit rows should not contain %q", absent)
+				}
+			}
+		})
+	}
+}
+
+func TestUnitRowsRejectAnUnknownSide(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/battle/units?prefix=bystander", nil))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
+	}
+}
+
+// Operator supplied artwork has to reach the unique units too, otherwise a faction's own
+// ship is the one place the built-in glyph would always win.
+func TestSuppliedArtworkCoversFactionSpecificUnits(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(directory, "units"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "units", "sardakk-norr-dreadnought.png"), []byte("art"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	templatesFS, staticFS := repoAssets(t)
+	app, err := New(templatesFS, staticFS, os.DirFS(directory))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/battle/units?prefix=attacker&attacker_faction=sardakk-norr", nil)
+	app.Handler().ServeHTTP(recorder, request)
+
+	body := recorder.Body.String()
+	if !strings.Contains(body, `src="/icons/units/sardakk-norr-dreadnought.png"`) {
+		t.Error("the Exotrireme did not use the supplied artwork")
+	}
+	// A unit the faction does not replace must keep the generic glyph.
+	if !strings.Contains(body, `href="#u-carrier"`) {
+		t.Error("a standard unit lost its own glyph")
+	}
+}
+
+// Faction effects belong with the outcome they changed, not in the form: the fleet rows
+// already name the unique units, and what matters afterwards is which parts of a faction
+// the resolver handled and which the players still have to adjudicate.
+func TestResultReportsFactionEffects(t *testing.T) {
+	form := url.Values{
+		"attacker_faction":   {"sardakk-norr"},
+		"attacker_flagship":  {"1"},
+		"attacker_cruiser":   {"2"},
+		"defender_faction":   {"arborec"},
+		"defender_flagship":  {"1"},
+		"defender_destroyer": {"1"},
+	}
+	body := resolveBody(t, newTestApp(t).Handler(), form.Encode())
+
+	for _, want := range []string{
+		"Faction effects",
+		"Unrelenting",
+		// Sardakk's flagship is simulated, the Arborec's is not.
+		"C&#39;Morran N&#39;orr",
+		"Duha Menaimon",
+		">Applied<",
+		">Manual<",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("result is missing %q", want)
+		}
+	}
+	// Unique units are described where the counts are entered, so repeating them here
+	// would only duplicate what the fleet rows already show.
+	if strings.Contains(body, "Exotrireme replaces Dreadnought") {
+		t.Error("the result repeats the unique unit list from the fleet rows")
+	}
+}
+
+// A flagship that never took part must not have its ability reported.
+func TestResultOmitsAnAbsentFlagship(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_faction": {"sardakk-norr"},
+		"attacker_cruiser": {"2"},
+		"defender_faction": {"arborec"},
+		"defender_fighter": {"2"},
+	}.Encode())
+	if strings.Contains(body, "Duha Menaimon") {
+		t.Error("an absent flagship was still described")
+	}
+	if !strings.Contains(body, "Unrelenting") {
+		t.Error("a faction-wide ability should still be reported")
+	}
+}
+
+// A side with no faction and no flagship contributes nothing worth a line.
+func TestResultOmitsFactionEffectsWhenThereAreNone(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_cruiser": {"2"},
+		"defender_fighter": {"2"},
+	}.Encode())
+	if strings.Contains(body, "Faction effects") {
+		t.Error("an empty faction effects section was rendered")
+	}
 }

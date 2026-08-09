@@ -1,0 +1,217 @@
+package web
+
+import (
+	"bytes"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// repoAssets uses the real templates so template errors fail the test suite.
+func repoAssets(t *testing.T) (fs.FS, fs.FS) {
+	t.Helper()
+	return os.DirFS("../.."), os.DirFS("../../static")
+}
+
+func newTestApp(t *testing.T) *App {
+	t.Helper()
+	templatesFS, staticFS := repoAssets(t)
+	app, err := New(templatesFS, staticFS, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.random = bytes.NewReader(make([]byte, 8))
+	return app
+}
+
+func TestIndexRendersFactionsAndTechnologies(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	recorder := httptest.NewRecorder()
+
+	newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	for _, want := range []string{
+		"The Arborec",
+		"The Yssaril Tribes",
+		"Plasma Scoring",
+		"attacker_technologies",
+		`href="#f-sardakk-norr"`,
+		`href="#u-dreadnought"`,
+		"Duha Menaimon",
+		"attacker-faction-search",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index page is missing %q", want)
+		}
+	}
+}
+
+func TestResolveRendersEveryStage(t *testing.T) {
+	form := url.Values{
+		"attacker_name":         {"Sardakk"},
+		"attacker_faction":      {"sardakk-norr"},
+		"attacker_destroyer":    {"1"},
+		"attacker_war_sun":      {"1"},
+		"attacker_infantry":     {"3"},
+		"attacker_technologies": {"plasma-scoring", "x-89-bacterial-weapon"},
+		"defender_name":         {"Jol-Nar"},
+		"defender_faction":      {"universities-of-jol-nar"},
+		"defender_fighter":      {"2"},
+		"defender_infantry":     {"2"},
+		"defender_pds":          {"1"},
+		"defender_technologies": {"antimass-deflectors"},
+		"invade":                {"on"},
+	}
+	request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+
+	newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	for _, want := range []string{
+		"Space Cannon Offense",
+		"Anti-Fighter Barrage",
+		"Invasion · Bombardment",
+		"Invasion · Establish Control",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("result is missing %q", want)
+		}
+	}
+}
+
+func TestResolveRejectsEmptyForces(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader(""))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+
+	newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
+	}
+}
+
+func TestResolveRejectsUnknownFaction(t *testing.T) {
+	form := url.Values{
+		"attacker_faction": {"totally-made-up"},
+		"attacker_fighter": {"1"},
+		"defender_fighter": {"1"},
+	}
+	request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+
+	newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
+	}
+}
+
+func TestFactionOptionsCarrySearchAndFlagshipData(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`data-search="the clan of saar clan-of-saar son of ragh base"`,
+		`data-flagship-stats="Combat 5&#43; ×2 · AFB 6&#43; ×4 · Sustain Damage"`,
+		`id="attacker-flagship-name"`,
+		`id="defender-flagship-stats"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index page is missing %q", want)
+		}
+	}
+}
+
+func TestSuppliedIconsReplaceBuiltInGlyphs(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(directory, "factions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(directory, "units"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "factions", "arborec.png"), []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "units", "dreadnought.svg"), []byte("<svg/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	templatesFS, staticFS := repoAssets(t)
+	app, err := New(templatesFS, staticFS, os.DirFS(directory))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := httptest.NewRecorder()
+	app.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := recorder.Body.String()
+
+	for _, want := range []string{
+		`src="/icons/factions/arborec.png"`,
+		`src="/icons/units/dreadnought.svg"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index page is missing %q", want)
+		}
+	}
+	// Factions without a supplied image keep the built-in glyph.
+	if !strings.Contains(body, `href="#f-winnu"`) {
+		t.Error("expected the built-in glyph to remain for factions without artwork")
+	}
+
+	recorder = httptest.NewRecorder()
+	app.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/icons/factions/arborec.png", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "png" {
+		t.Fatalf("icon request = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestResultNamesFactionSpecificUnits(t *testing.T) {
+	form := url.Values{
+		"attacker_name":     {"Mentak"},
+		"attacker_faction":  {"mentak-coalition"},
+		"attacker_flagship": {"1"},
+		"attacker_cruiser":  {"2"},
+		"defender_name":     {"Titans"},
+		"defender_faction":  {"titans-of-ul"},
+		"defender_flagship": {"1"},
+		"defender_cruiser":  {"1"},
+		"defender_fighter":  {"2"},
+	}
+	request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+
+	newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	for _, want := range []string{"Fourth Moon", "Ouranos", "Saturn Engine"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("result log is missing %q", want)
+		}
+	}
+	if strings.Contains(body, ">Flagship<") {
+		t.Error("result log still shows the generic flagship name")
+	}
+}

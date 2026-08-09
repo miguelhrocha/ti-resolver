@@ -1,0 +1,114 @@
+# TI Battle Resolver
+
+A server-rendered Twilight Imperium 4th Edition combat and invasion resolver built with Go, HTMX, and hyperscript.
+
+## Run
+
+```sh
+go run .
+```
+
+Open <http://localhost:8080>. Set `PORT` to use another port.
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | Listening port. Defaults to `8080`. |
+| `TI_ICON_DIR` | Optional directory of your own faction and unit artwork. See [Artwork](#artwork). |
+
+## Rules coverage
+
+### Units
+
+- Level I units by default, with independent Fighter II, Destroyer II, Cruiser II, Carrier II, Dreadnought II, Infantry II, and PDS II upgrades
+- Prophecy of Kings Mechs
+- Sustain Damage and automatic casualty assignment
+
+### Combat stages
+
+- Space Cannon Offense
+- Start of Space Combat, including Assault Cannon and Mentak Ambush
+- Anti-Fighter Barrage with level-specific Destroyer profiles and fighter-only casualties
+- Every space combat round: announce retreats, make combat rolls, assign hits, and retreat
+- Invasion: Bombardment, Commit Ground Forces, Space Cannon Defense, Magen Defense Grid, ground combat, and Establish Control
+- Planetary Shield and War Sun interaction
+
+### Technology
+
+| Technology | Effect |
+| --- | --- |
+| Antimass Deflectors | -1 to opposing Space Cannon rolls |
+| Assault Cannon | Destroys 1 opposing non-fighter ship with 3+ non-fighter ships |
+| Duranium Armor | Repairs 1 damaged unit after each combat round |
+| Graviton Laser System | Assigns Space Cannon hits to non-fighter ships first |
+| Magen Defense Grid | 1 hit at the start of ground combat while holding a PDS |
+| Plasma Scoring | +1 die to Space Cannon and Bombardment rolls |
+| X-89 Bacterial Weapon | Destroys all ground forces when Bombardment hits |
+
+### Factions and flagships
+
+All 24 Prophecy of Kings factions plus The Council Keleres are selectable from a searchable dropdown, sorted alphabetically while ignoring a leading "The". Search matches the faction name, its identifier, its expansion, and its flagship name.
+
+Choosing a faction **automatically selects that faction's flagship**. The flagship row shows the real name and stat line, and the engine rolls the correct combat, Anti-Fighter Barrage, Space Cannon, and Bombardment values. Flagship special abilities that change a battle are modeled for:
+
+| Faction | Flagship | Modeled ability |
+| --- | --- | --- |
+| The Argent Flight | Quetzecoatl | Opponents cannot use Space Cannon against its ships |
+| The L1Z1X Mindnet | [0.0.1] | Hits are assigned to non-fighter ships first |
+| The Mentak Coalition | Fourth Moon | Opposing ships cannot use Sustain Damage |
+| The Naaz-Rokha Alliance | Visz el Vir | Mechs roll 1 additional die |
+| The Sardakk N'orr | C'Morran N'orr | +1 to the fleet's other ships |
+| The Universities of Jol-Nar | J.N.S. Hylarim | Natural 9s and 10s each produce 2 extra hits |
+| The Winnu | Salai Sai Corian | Rolls 1 die per opposing non-fighter ship |
+
+Every other flagship uses its correct stat line; its non-combat ability is shown in the dropdown but is not simulated. Modeled flagship abilities switch off as soon as the flagship is destroyed.
+
+Combat-relevant faction abilities are modeled for:
+
+- **Sardakk N'orr** — Unrelenting
+- **The Universities of Jol-Nar** — Fragile
+- **The Mentak Coalition** — Ambush
+- **The L1Z1X Mindnet** — Harrow
+- **The Titans of Ul** — Hel-Titan PDS
+- **The Naalu Collective** — Hybrid Crystal Fighter
+- **The Federation of Sol** — Spec Ops
+
+Other factions are selectable but currently contribute no combat modifier.
+
+### Action cards and laws
+
+Morale Boost, Fighter Prototype, Shields Holding, Prophecy of Ixth, and Publicize Weapon Schematics. Flagship abilities are no longer checkboxes: they follow the faction you pick.
+
+## Automatic-resolution assumptions
+
+The resolver uses every eligible unit ability, commits every configured attacking ground force, never retreats, sustains damage before destroying units, and assigns casualties from the lowest-value eligible unit upward.
+
+Remaining faction abilities, leaders, relics, transport capacity, pre-combat action-card decisions, and player-selected casualties still require dedicated rule hooks. The engine exposes each timing window separately so those effects can be added without coupling them to the HTTP layer.
+
+## Artwork
+
+All faction and unit icons in `templates/sprite.html` are original abstract SVG glyphs drawn for this project. They are deliberately **not** reproductions of Fantasy Flight Games artwork.
+
+### Why official art is not bundled
+
+Fantasy Flight Games and Asmodee have never released the Twilight Imperium faction symbols or unit renders under a free or open licence. Their fan-content policy tolerates non-commercial personal use, but it does not grant permission to redistribute the artwork. Publishing this repository publicly *is* redistribution, so being open source and free to host does not make bundling the files permissible. Shipping them would also make the repository unsafe for anyone else to fork or mirror.
+
+### Supplying your own artwork
+
+Point `TI_ICON_DIR` at a directory you control that holds images you are entitled to use:
+
+```
+my-icons/
+  factions/
+    arborec.png
+    clan-of-saar.svg
+  units/
+    dreadnought.png
+```
+
+```sh
+TI_ICON_DIR=./my-icons go run .
+```
+
+Files are matched by faction identifier (the `data-value` in the dropdown, for example `clan-of-saar`) or unit identifier (`dreadnought`, `war_sun`, `pds`). `.svg`, `.png`, `.webp`, `.jpg`, and `.gif` are supported. Anything missing falls back to the built-in glyph, so a partial set is fine.
+
+The directory is read at runtime and is never embedded in the binary or committed. `icons/` is listed in `.gitignore` to make accidental commits harder.

@@ -1,0 +1,258 @@
+{{define "index.html"}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TI Battle Resolver</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="https://unpkg.com/htmx.org@2.0.8"></script>
+  <script src="https://unpkg.com/hyperscript.org@0.9.14"></script>
+</head>
+<body>
+  {{template "sprite"}}
+
+  <header class="hero">
+    <p class="eyebrow">Twilight Imperium 4th Edition + Prophecy of Kings</p>
+    <h1>Battle Resolver</h1>
+    <p>Resolve Space Cannon, Anti-Fighter Barrage, space combat, and the complete invasion sequence.</p>
+  </header>
+
+  <main>
+    <form hx-post="/battle/resolve" hx-target="#battle-result" hx-swap="innerHTML">
+      <section class="fleets">
+        {{range .Sides}}
+          {{template "force" .}}
+        {{end}}
+      </section>
+
+      <section class="battle-options">
+        <h2>System and invasion</h2>
+        <label class="toggle">
+          <input type="checkbox" name="invade" checked>
+          <span><strong>Resolve an invasion after space combat</strong><small>Requires the attacker to win in space and have surviving ground forces.</small></span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" name="planetary_shield">
+          <span><strong>Defending planet has Planetary Shield</strong><small>Prevents Bombardment unless the attacker has a War Sun.</small></span>
+        </label>
+      </section>
+
+      <div class="resolve-bar">
+        <button type="submit" class="primary">
+          <span class="ready">Resolve activation</span>
+          <span class="loading">Rolling dice…</span>
+        </button>
+        <p>Level I is the default. The flagship follows the faction you pick; upgrades and technologies are per side.</p>
+      </div>
+    </form>
+
+    <section id="battle-result" aria-live="polite">
+      <div class="empty-state">The complete combat and invasion log will appear here.</div>
+    </section>
+  </main>
+</body>
+</html>
+{{end}}
+
+{{define "force"}}
+<fieldset class="fleet">
+  <legend>{{.Label}}</legend>
+
+  <div class="identity">
+    <label>
+      Force name
+      <input name="{{.Prefix}}_name" value="{{.Label}}" maxlength="40">
+    </label>
+
+    <div class="field">
+      <span class="field-label">Faction</span>
+      <div class="combo" id="{{.Prefix}}-combo" _="on click elsewhere remove .open from me">
+        <input type="hidden" id="{{.Prefix}}-faction-value" name="{{.Prefix}}_faction" value="">
+        <button type="button" class="combo-trigger" aria-haspopup="listbox"
+                _="on click
+                     toggle .open on #{{.Prefix}}-combo
+                     set #{{.Prefix}}-faction-search.value to ''
+                     send search to #{{.Prefix}}-faction-search
+                     call #{{.Prefix}}-faction-search.focus()">
+          <img class="glyph glyph-img hidden" id="{{.Prefix}}-faction-img" alt="">
+          <svg class="glyph glyph-svg" id="{{.Prefix}}-faction-svg" aria-hidden="true"><use id="{{.Prefix}}-faction-glyph" href="#f-generic"></use></svg>
+          <span class="combo-label" id="{{.Prefix}}-faction-label">No faction</span>
+          <span class="caret" aria-hidden="true">▾</span>
+        </button>
+
+        <div class="combo-menu" role="listbox">
+          <div class="combo-search">
+            <input type="search" id="{{.Prefix}}-faction-search" placeholder="Search factions" autocomplete="off"
+                   aria-label="Search factions"
+                   _="on input or search
+                        set query to my value.toLowerCase().trim()
+                        set visible to 0
+                        for option in <button.combo-option/> in #{{.Prefix}}-combo
+                          set haystack to the @data-search of option
+                          if haystack.includes(query)
+                            remove .hidden from option
+                            increment visible
+                          else
+                            add .hidden to option
+                          end
+                        end
+                        if visible is 0
+                          remove .hidden from #{{.Prefix}}-faction-empty
+                        else
+                          add .hidden to #{{.Prefix}}-faction-empty
+                        end
+                      on keydown[key is 'Enter']
+                        halt the event
+                      on keydown[key is 'Escape']
+                        remove .open from #{{.Prefix}}-combo">
+          </div>
+
+          {{$noFactionIcon := factionIcon "generic"}}
+          <button type="button" class="combo-option" data-label="No faction" data-value="" data-icon="#f-generic"
+                  data-img="{{$noFactionIcon}}" data-search="no faction generic"
+                  data-flagship="{{genericFlagship}}" data-flagship-stats="Combat 7+ ×2 · Sustain Damage"
+                  _="on click
+                       set #{{.Prefix}}-faction-value.value to my @data-value
+                       set #{{.Prefix}}-faction-label.textContent to my @data-label
+                       set the @href of #{{.Prefix}}-faction-glyph to my @data-icon
+                       if my @data-img is ''
+                         add .hidden to #{{.Prefix}}-faction-img
+                         remove .hidden from #{{.Prefix}}-faction-svg
+                       else
+                         set the @src of #{{.Prefix}}-faction-img to my @data-img
+                         remove .hidden from #{{.Prefix}}-faction-img
+                         add .hidden to #{{.Prefix}}-faction-svg
+                       end
+                       set #{{.Prefix}}-flagship-name.textContent to my @data-flagship
+                       set #{{.Prefix}}-flagship-stats.textContent to my @data-flagship-stats
+                       remove .open from #{{.Prefix}}-combo">
+            {{if $noFactionIcon}}
+              <img class="glyph" src="{{$noFactionIcon}}" alt="">
+            {{else}}
+              <svg class="glyph" aria-hidden="true"><use href="#f-generic"></use></svg>
+            {{end}}
+            <span class="combo-option-text"><strong>No faction</strong><small>Generic units only</small></span>
+          </button>
+
+          {{range .Factions}}
+            {{$icon := factionIcon .ID}}
+            <button type="button" class="combo-option"
+                    data-label="{{.Name}}" data-value="{{.ID}}" data-icon="#f-{{.ID}}" data-img="{{$icon}}"
+                    data-search="{{lower .Name}} {{.ID}} {{lower .Flagship.Name}} {{lower .Expansion}}"
+                    data-flagship="{{.Flagship.Name}}" data-flagship-stats="{{.Flagship.Stats}}"
+                    _="on click
+                         set #{{$.Prefix}}-faction-value.value to my @data-value
+                         set #{{$.Prefix}}-faction-label.textContent to my @data-label
+                         set the @href of #{{$.Prefix}}-faction-glyph to my @data-icon
+                         if my @data-img is ''
+                           add .hidden to #{{$.Prefix}}-faction-img
+                           remove .hidden from #{{$.Prefix}}-faction-svg
+                         else
+                           set the @src of #{{$.Prefix}}-faction-img to my @data-img
+                           remove .hidden from #{{$.Prefix}}-faction-img
+                           add .hidden to #{{$.Prefix}}-faction-svg
+                         end
+                         set #{{$.Prefix}}-flagship-name.textContent to my @data-flagship
+                         set #{{$.Prefix}}-flagship-stats.textContent to my @data-flagship-stats
+                         remove .open from #{{$.Prefix}}-combo">
+              {{if $icon}}
+                <img class="glyph" src="{{$icon}}" alt="">
+              {{else}}
+                <svg class="glyph" aria-hidden="true"><use href="#f-{{.ID}}"></use></svg>
+              {{end}}
+              <span class="combo-option-text">
+                <strong>{{.Name}}</strong>
+                <small>{{.Flagship.Name}} · {{.Flagship.Stats}}</small>
+              </span>
+              <span class="expansion">{{.Expansion}}</span>
+            </button>
+          {{end}}
+
+          <p class="combo-empty hidden" id="{{.Prefix}}-faction-empty">No faction matches that search.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>Ships</h2>
+  <div class="unit-grid">
+    {{range .ShipOrder}}
+      {{template "unit-input" (unitInput $.Prefix . (index $.Profiles .))}}
+    {{end}}
+  </div>
+
+  <h2>Ground forces and PDS <span class="tag">PoK</span></h2>
+  <div class="unit-grid">
+    {{range .GroundOrder}}
+      {{template "unit-input" (unitInput $.Prefix . (index $.Profiles .))}}
+    {{end}}
+  </div>
+  <p class="field-help">PDS units fire Space Cannon Offense. Defending PDS units also fire Space Cannon Defense during invasion.</p>
+
+  <h2>Technology</h2>
+  <div class="effects">
+    {{range .Technologies}}
+      <label class="effect">
+        <input type="checkbox" name="{{$.Prefix}}_technologies" value="{{.ID}}">
+        <span><strong>{{.Name}} <em class="color color-{{.Color}}">{{.Color}}</em></strong><small>{{.Summary}}</small></span>
+      </label>
+    {{end}}
+  </div>
+
+  <h2>Effects in play</h2>
+  <div class="effects">
+    {{range .Categories}}
+      {{$modifiers := index $.ModifierGroups .}}
+      <details>
+        <summary>{{.}}</summary>
+        {{range $modifiers}}
+          <label class="effect">
+            <input type="checkbox" name="{{$.Prefix}}_modifiers" value="{{.ID}}">
+            <span><strong>{{.Name}}</strong><small>{{.Summary}}</small></span>
+          </label>
+        {{end}}
+      </details>
+    {{end}}
+  </div>
+</fieldset>
+{{end}}
+
+{{define "unit-input"}}
+<div class="unit">
+  <label class="unit-main">
+    {{$art := unitIcon .Unit}}
+    {{if $art}}
+      <img class="unit-art" src="{{$art}}" alt="">
+    {{else}}
+      <svg class="unit-art" aria-hidden="true"><use href="#u-{{.Unit}}"></use></svg>
+    {{end}}
+    <span class="unit-text">
+      {{if eq .Unit "flagship"}}
+        <strong id="{{.Prefix}}-flagship-name">{{genericFlagship}}</strong>
+        <small id="{{.Prefix}}-flagship-stats">Combat 7+ ×2 · Sustain Damage</small>
+      {{else}}
+        <strong>{{.Profile.Name}} I</strong>
+        {{if .Profile.Combat}}<small>{{.Profile.CombatDice}}× combat {{.Profile.Combat}}+</small>{{end}}
+        {{if .Profile.AntiFighter}}<small>AFB {{.Profile.AntiFighter}}+ ×{{.Profile.AntiFighterDice}}</small>{{end}}
+        {{if .Profile.SpaceCannon}}<small>Space Cannon {{.Profile.SpaceCannon}}+</small>{{end}}
+        {{if .Profile.Bombardment}}<small>Bombardment {{.Profile.Bombardment}}+ ×{{.Profile.BombardmentDice}}</small>{{end}}
+        {{if .Profile.Sustain}}<small>Sustain Damage</small>{{end}}
+      {{end}}
+    </span>
+    <input type="number" name="{{.Prefix}}_{{.Unit}}" value="0" min="0" max="99">
+  </label>
+  {{if .Profile.CanUpgrade}}
+    <label class="upgrade">
+      <input type="checkbox" name="{{.Prefix}}_upgrade_{{.Unit}}">
+      <span>
+        Upgrade to II
+        {{if .UpgradeProfile.Combat}}<small>Combat {{.UpgradeProfile.Combat}}+</small>{{end}}
+        {{if .UpgradeProfile.AntiFighter}}<small>AFB {{.UpgradeProfile.AntiFighter}}+ ×{{.UpgradeProfile.AntiFighterDice}}</small>{{end}}
+        {{if .UpgradeProfile.SpaceCannon}}<small>Space Cannon {{.UpgradeProfile.SpaceCannon}}+</small>{{end}}
+        {{if .UpgradeProfile.Sustain}}<small>Sustain Damage</small>{{end}}
+      </span>
+    </label>
+  {{end}}
+</div>
+{{end}}

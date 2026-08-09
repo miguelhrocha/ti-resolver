@@ -1,0 +1,750 @@
+package combat
+
+import (
+	"fmt"
+	"math/rand"
+)
+
+const maxRounds = 100
+
+type roller interface {
+	Intn(n int) int
+}
+
+type ability int
+
+const (
+	combatAbility ability = iota
+	antiFighterAbility
+	spaceCannonAbility
+	bombardmentAbility
+)
+
+type sideState struct {
+	force       Force
+	units       map[UnitType]int
+	damaged     map[UnitType]int
+	shieldsUsed bool
+}
+
+func Resolve(battle Battle, rng *rand.Rand) (Result, error) {
+	if err := battle.Attacker.Validate(); err != nil {
+		return Result{}, err
+	}
+	if err := battle.Defender.Validate(); err != nil {
+		return Result{}, err
+	}
+	if totalPieces(battle.Attacker) == 0 || totalPieces(battle.Defender) == 0 {
+		return Result{}, fmt.Errorf("both sides must contain at least one unit")
+	}
+
+	attacker := newSideState(battle.Attacker)
+	defender := newSideState(battle.Defender)
+	result := Result{}
+
+	resolveSpaceCannonOffense(&result, &attacker, &defender, rng)
+	resolveSpaceCombat(&result, &attacker, &defender, rng)
+	result.SpaceWinner = winnerForRole(attacker, defender, isShip)
+
+	if battle.Invade && result.SpaceWinner == battle.Attacker.Name {
+		resolveInvasion(&result, &attacker, &defender, battle.PlanetaryShield, rng)
+	} else {
+		reason := "Invasion was not selected."
+		if battle.Invade {
+			reason = "The attacker did not win space combat, so invasion cannot begin."
+		}
+		result.Phases = append(result.Phases, snapshotPhase("Invasion · skipped", reason, attacker, defender))
+	}
+
+	result.AttackerUnits = cloneUnits(attacker.units)
+	result.DefenderUnits = cloneUnits(defender.units)
+	result.AttackerNames = UnitNames(battle.Attacker)
+	result.DefenderNames = UnitNames(battle.Defender)
+	result.Notes = []string{
+		"Level I unit profiles are used unless that unit's upgrade technology is selected.",
+		"Casualties and Sustain Damage are assigned automatically.",
+		"No retreats are declared; each retreat timing window is still shown.",
+		"Technologies and faction abilities are used at every valid timing window.",
+	}
+	return result, nil
+}
+
+func resolveSpaceCannonOffense(result *Result, attacker, defender *sideState, rng roller) {
+	description := "PDS units fire before space combat. Hits are assigned to ships."
+	var attackerDice, defenderDice []Die
+	var attackerHits, defenderHits int
+	if blocksSpaceCannon(*defender) {
+		description = defender.force.Name + "'s Quetzecoatl stops other players from using Space Cannon against its ships."
+	} else {
+		attackerDice, attackerHits = rollAbility(*attacker, *defender, spaceCannonAbility, 0, rng)
+	}
+	if blocksSpaceCannon(*attacker) {
+		description = attacker.force.Name + "'s Quetzecoatl stops other players from using Space Cannon against its ships."
+	} else {
+		defenderDice, defenderHits = rollAbility(*defender, *attacker, spaceCannonAbility, 0, rng)
+	}
+
+	attackerDamage := applyHits(attacker, defenderHits, hitOptions{
+		eligible: isShip, allowSustain: true, allowShields: true,
+		sustainBlocked: blocksShipSustain(*defender),
+		priority:       gravitonPriority(defender.force),
+	})
+	defenderDamage := applyHits(defender, attackerHits, hitOptions{
+		eligible: isShip, allowSustain: true, allowShields: true,
+		sustainBlocked: blocksShipSustain(*attacker),
+		priority:       gravitonPriority(attacker.force),
+	})
+
+	result.Phases = append(result.Phases, Phase{
+		Name:        "Space Cannon Offense",
+		Description: description,
+		Attacker:    phaseSide(attackerDice, attackerHits, attackerDamage, *attacker),
+		Defender:    phaseSide(defenderDice, defenderHits, defenderDamage, *defender),
+	})
+}
+
+func resolveSpaceCombat(result *Result, attacker, defender *sideState, rng roller) {
+	if countRole(*attacker, isShip) == 0 || countRole(*defender, isShip) == 0 {
+		result.Phases = append(result.Phases, snapshotPhase(
+			"Space combat · skipped",
+			"Both players must have ships remaining for space combat.",
+			*attacker, *defender,
+		))
+		return
+	}
+
+	resolveStartOfSpaceCombat(result, attacker, defender, rng)
+
+	if countRole(*attacker, isShip) == 0 || countRole(*defender, isShip) == 0 {
+		return
+	}
+
+	attackerDice, attackerHits := rollAbility(*attacker, *defender, antiFighterAbility, 0, rng)
+	defenderDice, defenderHits := rollAbility(*defender, *attacker, antiFighterAbility, 0, rng)
+	attackerDamage := applyHits(attacker, defenderHits, hitOptions{eligible: isFighter})
+	defenderDamage := applyHits(defender, attackerHits, hitOptions{eligible: isFighter})
+	result.Phases = append(result.Phases, Phase{
+		Name:        "Anti-Fighter Barrage",
+		Description: "Each Destroyer fires once. Hits can only be assigned to Fighters.",
+		Attacker:    phaseSide(attackerDice, attackerHits, attackerDamage, *attacker),
+		Defender:    phaseSide(defenderDice, defenderHits, defenderDamage, *defender),
+	})
+
+	for round := 1; round <= maxRounds; round++ {
+		if countRole(*attacker, isShip) == 0 || countRole(*defender, isShip) == 0 {
+			break
+		}
+		result.Phases = append(result.Phases, snapshotPhase(
+			fmt.Sprintf("Space combat · round %d · Announce retreats", round),
+			"Neither side is configured to retreat.",
+			*attacker, *defender,
+		))
+
+		attackerDice, attackerHits = rollAbility(*attacker, *defender, combatAbility, round, rng)
+		defenderDice, defenderHits = rollAbility(*defender, *attacker, combatAbility, round, rng)
+		result.Phases = append(result.Phases, Phase{
+			Name:        fmt.Sprintf("Space combat · round %d · Make combat rolls", round),
+			Description: "Both fleets roll simultaneously.",
+			Attacker:    phaseSide(attackerDice, attackerHits, Damage{}, *attacker),
+			Defender:    phaseSide(defenderDice, defenderHits, Damage{}, *defender),
+		})
+
+		attackerDamage = applyHits(attacker, defenderHits, hitOptions{
+			eligible: isShip, allowSustain: true, allowShields: true,
+			sustainBlocked: blocksShipSustain(*defender),
+			priority:       mindnetPriority(*defender),
+		})
+		defenderDamage = applyHits(defender, attackerHits, hitOptions{
+			eligible: isShip, allowSustain: true, allowShields: true,
+			sustainBlocked: blocksShipSustain(*attacker),
+			priority:       mindnetPriority(*attacker),
+		})
+		repairWithDuraniumArmor(attacker, &attackerDamage)
+		repairWithDuraniumArmor(defender, &defenderDamage)
+		result.Phases = append(result.Phases, Phase{
+			Name:        fmt.Sprintf("Space combat · round %d · Assign hits", round),
+			Description: "Sustain Damage, casualties, and Duranium Armor repairs are resolved simultaneously.",
+			Attacker:    phaseSide(nil, 0, attackerDamage, *attacker),
+			Defender:    phaseSide(nil, 0, defenderDamage, *defender),
+		})
+
+		if countRole(*attacker, isShip) > 0 && countRole(*defender, isShip) > 0 {
+			result.Phases = append(result.Phases, snapshotPhase(
+				fmt.Sprintf("Space combat · round %d · Retreat", round),
+				"No declared retreat; begin another combat round.",
+				*attacker, *defender,
+			))
+		}
+	}
+}
+
+func resolveStartOfSpaceCombat(result *Result, attacker, defender *sideState, rng roller) {
+	// Each side's Assault Cannon destroys an opposing ship, so the losses belong to the other side.
+	defenderDamage := assaultCannon(attacker, defender)
+	attackerDamage := assaultCannon(defender, attacker)
+	attackerDice, attackerHits := ambush(*attacker, rng)
+	defenderDice, defenderHits := ambush(*defender, rng)
+
+	if attackerHits > 0 {
+		merge(&defenderDamage, applyHits(defender, attackerHits, hitOptions{
+			eligible: isShip, allowSustain: true,
+			sustainBlocked: blocksShipSustain(*attacker),
+		}))
+	}
+	if defenderHits > 0 {
+		merge(&attackerDamage, applyHits(attacker, defenderHits, hitOptions{
+			eligible: isShip, allowSustain: true,
+			sustainBlocked: blocksShipSustain(*defender),
+		}))
+	}
+
+	result.Phases = append(result.Phases, Phase{
+		Name:        "Start of Space Combat",
+		Description: "Resolve Assault Cannon, Mentak Ambush, and other start-of-combat abilities.",
+		Attacker:    phaseSide(attackerDice, attackerHits, attackerDamage, *attacker),
+		Defender:    phaseSide(defenderDice, defenderHits, defenderDamage, *defender),
+	})
+}
+
+// assaultCannon destroys one of the opponent's non-fighter ships and reports the opponent's losses.
+func assaultCannon(side, opponent *sideState) Damage {
+	damage := newDamage()
+	if !hasTech(side.force, "assault-cannon") {
+		return damage
+	}
+	if countRole(*side, isNonFighterShip) < 3 {
+		return damage
+	}
+	for _, unit := range sortedUnitTypes(opponent.force, opponent.units, isNonFighterShip) {
+		opponent.units[unit]--
+		opponent.damaged[unit] = min(opponent.damaged[unit], opponent.units[unit])
+		damage.Destroyed[unit]++
+		break
+	}
+	return damage
+}
+
+func ambush(side sideState, rng roller) ([]Die, int) {
+	if !isFaction(side.force, "mentak-coalition") {
+		return nil, 0
+	}
+	var dice []Die
+	hits := 0
+	remaining := 2
+	for _, unit := range []UnitType{Cruiser, Destroyer} {
+		profile := Profile(side.force, unit)
+		for i := 0; i < side.units[unit] && remaining > 0; i++ {
+			remaining--
+			target := max(1, profile.Combat-rollBonus(side, unit, 1))
+			value := rng.Intn(10) + 1
+			hit := value >= target
+			dice = append(dice, Die{Unit: unit, Value: value, Target: target, Hit: hit})
+			if hit {
+				hits++
+			}
+		}
+	}
+	return dice, hits
+}
+
+func resolveInvasion(result *Result, attacker, defender *sideState, planetaryShield bool, rng roller) {
+	resolveBombardment(result, attacker, defender, planetaryShield, "Invasion · Bombardment", rng)
+
+	result.Phases = append(result.Phases, snapshotPhase(
+		"Invasion · Commit Ground Forces",
+		"All configured attacking ground forces are committed to the planet.",
+		*attacker, *defender,
+	))
+
+	defenderDice, defenderHits := rollAbility(*defender, *attacker, spaceCannonAbility, 0, rng)
+	attackerDamage := applyHits(attacker, defenderHits, hitOptions{eligible: isGroundForce, allowSustain: true})
+	result.Phases = append(result.Phases, Phase{
+		Name:        "Invasion · Space Cannon Defense",
+		Description: "Defending PDS units fire at committed ground forces.",
+		Attacker:    phaseSide(nil, 0, attackerDamage, *attacker),
+		Defender:    phaseSide(defenderDice, defenderHits, Damage{}, *defender),
+	})
+
+	resolveMagenDefenseGrid(result, attacker, defender)
+
+	for round := 1; round <= maxRounds; round++ {
+		if countRole(*attacker, isGroundForce) == 0 || countRole(*defender, isGroundForce) == 0 {
+			break
+		}
+		attackerDice, attackerHits := rollGroundCombat(*attacker, round, rng)
+		defenderDice, defenderHits := rollGroundCombat(*defender, round, rng)
+		result.Phases = append(result.Phases, Phase{
+			Name:        fmt.Sprintf("Ground combat · round %d · Make combat rolls", round),
+			Description: "Committed ground forces roll simultaneously.",
+			Attacker:    phaseSide(attackerDice, attackerHits, Damage{}, *attacker),
+			Defender:    phaseSide(defenderDice, defenderHits, Damage{}, *defender),
+		})
+
+		attackerDamage := applyHits(attacker, defenderHits, hitOptions{eligible: isGroundForce, allowSustain: true})
+		defenderDamage := applyHits(defender, attackerHits, hitOptions{eligible: isGroundForce, allowSustain: true})
+		repairWithDuraniumArmor(attacker, &attackerDamage)
+		repairWithDuraniumArmor(defender, &defenderDamage)
+		result.Phases = append(result.Phases, Phase{
+			Name:        fmt.Sprintf("Ground combat · round %d · Assign hits", round),
+			Description: "Sustain Damage, casualties, and Duranium Armor repairs are resolved simultaneously.",
+			Attacker:    phaseSide(nil, 0, attackerDamage, *attacker),
+			Defender:    phaseSide(nil, 0, defenderDamage, *defender),
+		})
+
+		if isFaction(attacker.force, "l1z1x-mindnet") && countRole(*defender, isGroundForce) > 0 {
+			resolveBombardment(result, attacker, defender, planetaryShield,
+				fmt.Sprintf("Ground combat · round %d · Harrow", round), rng)
+		}
+	}
+
+	switch {
+	case countRole(*attacker, isGroundForce) > 0 && countRole(*defender, isGroundForce) == 0:
+		result.PlanetWinner = attacker.force.Name
+	case countRole(*defender, isGroundForce) > 0:
+		result.PlanetWinner = defender.force.Name
+	default:
+		result.PlanetWinner = "No one"
+	}
+
+	description := result.PlanetWinner + " controls the planet."
+	structureDamage := newDamage()
+	if result.PlanetWinner == attacker.force.Name {
+		structureDamage.Destroyed[PDS] = defender.units[PDS]
+		defender.units[PDS] = 0
+	}
+	if result.PlanetWinner == "No one" {
+		description = "No ground forces survived to establish control."
+	}
+	result.Phases = append(result.Phases, Phase{
+		Name:        "Invasion · Establish Control",
+		Description: description,
+		Attacker:    phaseSide(nil, 0, Damage{}, *attacker),
+		Defender:    phaseSide(nil, 0, structureDamage, *defender),
+	})
+}
+
+func resolveBombardment(result *Result, attacker, defender *sideState, planetaryShield bool, name string, rng roller) {
+	if planetaryShield && attacker.units[WarSun] == 0 {
+		result.Phases = append(result.Phases, snapshotPhase(
+			name,
+			"Planetary Shield prevents Bombardment. A War Sun would ignore the shield.",
+			*attacker, *defender,
+		))
+		return
+	}
+
+	dice, hits := rollAbility(*attacker, *defender, bombardmentAbility, 0, rng)
+	damage := applyHits(defender, hits, hitOptions{eligible: isGroundForce, allowSustain: true})
+	description := "Bombardment hits are assigned to defending ground forces."
+	if hits > 0 && hasTech(attacker.force, "x-89-bacterial-weapon") {
+		for _, unit := range sortedUnitTypes(defender.force, defender.units, isGroundForce) {
+			damage.Destroyed[unit] += defender.units[unit]
+			defender.units[unit] = 0
+			defender.damaged[unit] = 0
+		}
+		description = "X-89 Bacterial Weapon destroys every ground force on the planet."
+	}
+
+	result.Phases = append(result.Phases, Phase{
+		Name:        name,
+		Description: description,
+		Attacker:    phaseSide(dice, hits, Damage{}, *attacker),
+		Defender:    phaseSide(nil, 0, damage, *defender),
+	})
+}
+
+func resolveMagenDefenseGrid(result *Result, attacker, defender *sideState) {
+	attackerDamage := newDamage()
+	defenderDamage := newDamage()
+	triggered := false
+
+	if hasTech(defender.force, "magen-defense-grid") && defender.units[PDS] > 0 {
+		merge(&attackerDamage, applyHits(attacker, 1, hitOptions{eligible: isGroundForce, allowSustain: true}))
+		triggered = true
+	}
+	if hasTech(attacker.force, "magen-defense-grid") && attacker.units[PDS] > 0 {
+		merge(&defenderDamage, applyHits(defender, 1, hitOptions{eligible: isGroundForce, allowSustain: true}))
+		triggered = true
+	}
+	if !triggered {
+		return
+	}
+
+	result.Phases = append(result.Phases, Phase{
+		Name:        "Ground combat · Magen Defense Grid",
+		Description: "A structure on the planet produces 1 hit before ground combat begins.",
+		Attacker:    phaseSide(nil, 0, attackerDamage, *attacker),
+		Defender:    phaseSide(nil, 0, defenderDamage, *defender),
+	})
+}
+
+func rollAbility(side, opponent sideState, kind ability, round int, rng roller) ([]Die, int) {
+	var dice []Die
+	hits := 0
+	penalty := 0
+	if kind == spaceCannonAbility && hasTech(opponent.force, "antimass-deflectors") {
+		penalty = 1
+	}
+
+	best := 0
+	for _, unit := range UnitOrder {
+		profile := Profile(side.force, unit)
+		target, dicePerUnit := abilityProfile(profile, kind)
+		if unit == Flagship && kind == combatAbility {
+			dicePerUnit = flagshipCombatDice(side, opponent, dicePerUnit)
+		}
+		if target == 0 || dicePerUnit == 0 || side.units[unit] == 0 {
+			continue
+		}
+		if kind == combatAbility {
+			target = max(1, target-rollBonus(side, unit, round))
+		}
+		target += penalty
+		if best == 0 || target < best {
+			best = target
+		}
+		for range side.units[unit] * dicePerUnit {
+			value := rng.Intn(10) + 1
+			hit := value >= target
+			dice = append(dice, Die{Unit: unit, Value: value, Target: target, Hit: hit})
+			if hit {
+				hits++
+			}
+			hits += hylarimBonusHits(side, unit, kind, value)
+		}
+	}
+
+	if best > 0 && hasTech(side.force, "plasma-scoring") && (kind == spaceCannonAbility || kind == bombardmentAbility) {
+		value := rng.Intn(10) + 1
+		hit := value >= best
+		dice = append(dice, Die{Unit: PDS, Value: value, Target: best, Hit: hit})
+		if hit {
+			hits++
+		}
+	}
+	return dice, hits
+}
+
+func rollGroundCombat(side sideState, round int, rng roller) ([]Die, int) {
+	var dice []Die
+	hits := 0
+	for _, unit := range GroundOrder {
+		profile := Profile(side.force, unit)
+		if !profile.GroundForce {
+			continue
+		}
+		dicePerUnit := profile.CombatDice
+		if unit == Mech && isFaction(side.force, "naaz-rokha-alliance") && hasFlagship(side.force, side.units) {
+			dicePerUnit++
+		}
+		for range side.units[unit] * dicePerUnit {
+			target := max(1, profile.Combat-rollBonus(side, unit, round))
+			value := rng.Intn(10) + 1
+			hit := value >= target
+			dice = append(dice, Die{Unit: unit, Value: value, Target: target, Hit: hit})
+			if hit {
+				hits++
+			}
+		}
+	}
+	return dice, hits
+}
+
+func abilityProfile(profile UnitProfile, kind ability) (int, int) {
+	switch kind {
+	case combatAbility:
+		if profile.Ship {
+			return profile.Combat, profile.CombatDice
+		}
+	case antiFighterAbility:
+		return profile.AntiFighter, profile.AntiFighterDice
+	case spaceCannonAbility:
+		return profile.SpaceCannon, profile.SpaceCannonDice
+	case bombardmentAbility:
+		return profile.Bombardment, profile.BombardmentDice
+	}
+	return 0, 0
+}
+
+func rollBonus(side sideState, unit UnitType, round int) int {
+	force := side.force
+	bonus := 0
+	switch force.Faction {
+	case "sardakk-norr":
+		bonus++
+	case "universities-of-jol-nar":
+		bonus--
+	}
+	// C'Morran N'orr boosts the Sardakk N'orr's other ships while the flagship survives.
+	if isFaction(force, "sardakk-norr") && hasFlagship(force, side.units) &&
+		unit != Flagship && BaseProfiles[unit].Ship {
+		bonus++
+	}
+	for _, id := range force.Modifiers {
+		switch id {
+		case "morale-boost":
+			if round == 1 {
+				bonus++
+			}
+		case "fighter-prototype":
+			if round == 1 && unit == Fighter {
+				bonus += 2
+			}
+		case "prophecy-of-ixth":
+			if unit == Fighter {
+				bonus++
+			}
+		}
+	}
+	return bonus
+}
+
+// flagshipCombatDice resolves flagships whose dice count is not fixed. The Winnu's
+// Salai Sai Corian rolls one die per opposing non-fighter ship.
+func flagshipCombatDice(side, opponent sideState, dicePerUnit int) int {
+	if isFaction(side.force, "winnu") && hasFlagship(side.force, side.units) {
+		return countRole(opponent, isNonFighterShip)
+	}
+	return dicePerUnit
+}
+
+// hylarimBonusHits applies the J.N.S. Hylarim, whose natural 9s and 10s each produce 2 extra hits.
+func hylarimBonusHits(side sideState, unit UnitType, kind ability, value int) int {
+	if kind != combatAbility || unit != Flagship || value < 9 {
+		return 0
+	}
+	if !isFaction(side.force, "universities-of-jol-nar") || !hasFlagship(side.force, side.units) {
+		return 0
+	}
+	return 2
+}
+
+type hitOptions struct {
+	eligible       func(UnitProfile) bool
+	allowSustain   bool
+	allowShields   bool
+	sustainBlocked func(UnitType) bool
+	priority       func(UnitProfile) bool
+}
+
+func applyHits(side *sideState, hits int, options hitOptions) Damage {
+	damage := newDamage()
+	if hits == 0 {
+		return damage
+	}
+	if options.allowShields && hasModifier(side.force, "shields-holding") && !side.shieldsUsed {
+		damage.Cancelled = min(2, hits)
+		hits -= damage.Cancelled
+		side.shieldsUsed = true
+	}
+
+	if options.allowSustain {
+		for _, unit := range reverseUnitTypes(casualtyOrder(*side, options)) {
+			profile := Profile(side.force, unit)
+			blocked := options.sustainBlocked != nil && options.sustainBlocked(unit)
+			if !profile.Sustain || blocked || (unit == WarSun && hasModifier(side.force, "publicize-weapon-schematics")) {
+				continue
+			}
+			available := side.units[unit] - side.damaged[unit]
+			used := min(available, hits)
+			side.damaged[unit] += used
+			damage.Sustained[unit] += used
+			hits -= used
+			if hits == 0 {
+				return damage
+			}
+		}
+	}
+
+	for _, unit := range casualtyOrder(*side, options) {
+		destroyed := min(side.units[unit], hits)
+		side.units[unit] -= destroyed
+		side.damaged[unit] = min(side.damaged[unit], side.units[unit])
+		damage.Destroyed[unit] += destroyed
+		hits -= destroyed
+		if hits == 0 {
+			return damage
+		}
+	}
+	damage.Unassigned = hits
+	return damage
+}
+
+// casualtyOrder lists eligible units cheapest first, moving prioritized units ahead when an
+// effect such as Graviton Laser System restricts which units may be chosen as casualties.
+func casualtyOrder(side sideState, options hitOptions) []UnitType {
+	ordered := sortedUnitTypes(side.force, side.units, options.eligible)
+	if options.priority == nil {
+		return ordered
+	}
+	var preferred, rest []UnitType
+	for _, unit := range ordered {
+		if options.priority(Profile(side.force, unit)) {
+			preferred = append(preferred, unit)
+			continue
+		}
+		rest = append(rest, unit)
+	}
+	return append(preferred, rest...)
+}
+
+func repairWithDuraniumArmor(side *sideState, damage *Damage) {
+	if !hasTech(side.force, "duranium-armor") {
+		return
+	}
+	for _, unit := range reverseUnitTypes(sortedUnitTypes(side.force, side.units, anyUnit)) {
+		if side.damaged[unit] > 0 && damage.Sustained[unit] == 0 {
+			side.damaged[unit]--
+			damage.Repaired[unit]++
+			return
+		}
+	}
+}
+
+func newSideState(force Force) sideState {
+	return sideState{
+		force:   force,
+		units:   cloneUnits(force.Units),
+		damaged: map[UnitType]int{},
+	}
+}
+
+func newDamage() Damage {
+	return Damage{
+		Destroyed: map[UnitType]int{},
+		Sustained: map[UnitType]int{},
+		Repaired:  map[UnitType]int{},
+	}
+}
+
+func merge(into *Damage, from Damage) {
+	for unit, count := range from.Destroyed {
+		into.Destroyed[unit] += count
+	}
+	for unit, count := range from.Sustained {
+		into.Sustained[unit] += count
+	}
+	for unit, count := range from.Repaired {
+		into.Repaired[unit] += count
+	}
+	into.Cancelled += from.Cancelled
+	into.Unassigned += from.Unassigned
+}
+
+func phaseSide(dice []Die, hits int, damage Damage, side sideState) PhaseSide {
+	if damage.Destroyed == nil {
+		damage = newDamage()
+	}
+	return PhaseSide{Dice: dice, Hits: hits, Damage: damage, Remaining: cloneUnits(side.units)}
+}
+
+func snapshotPhase(name, description string, attacker, defender sideState) Phase {
+	return Phase{
+		Name: name, Description: description,
+		Attacker: phaseSide(nil, 0, Damage{}, attacker),
+		Defender: phaseSide(nil, 0, Damage{}, defender),
+	}
+}
+
+func winnerForRole(attacker, defender sideState, eligible func(UnitProfile) bool) string {
+	attackerCount := countRole(attacker, eligible)
+	defenderCount := countRole(defender, eligible)
+	switch {
+	case attackerCount > 0 && defenderCount == 0:
+		return attacker.force.Name
+	case defenderCount > 0 && attackerCount == 0:
+		return defender.force.Name
+	default:
+		return "Draw"
+	}
+}
+
+func countRole(side sideState, eligible func(UnitProfile) bool) int {
+	return countUnits(side.units, eligible, side.force)
+}
+
+func totalPieces(force Force) int {
+	total := 0
+	for _, count := range force.Units {
+		total += count
+	}
+	return total
+}
+
+// blocksShipSustain applies the Mentak Fourth Moon, which stops opposing ships from sustaining damage.
+func blocksShipSustain(source sideState) func(UnitType) bool {
+	active := isFaction(source.force, "mentak-coalition") && hasFlagship(source.force, source.units)
+	return func(unit UnitType) bool {
+		return active && BaseProfiles[unit].Ship
+	}
+}
+
+// blocksSpaceCannon applies the Argent Flight Quetzecoatl, which denies Space Cannon against its ships.
+func blocksSpaceCannon(target sideState) bool {
+	return isFaction(target.force, "argent-flight") && hasFlagship(target.force, target.units)
+}
+
+// mindnetPriority applies the L1Z1X [0.0.1], whose hits must be assigned to non-fighter ships.
+func mindnetPriority(source sideState) func(UnitProfile) bool {
+	if !isFaction(source.force, "l1z1x-mindnet") || !hasFlagship(source.force, source.units) {
+		return nil
+	}
+	return isNonFighterShip
+}
+
+func isFaction(force Force, id string) bool {
+	return force.Faction == id
+}
+
+func gravitonPriority(source Force) func(UnitProfile) bool {
+	if !hasTech(source, "graviton-laser-system") {
+		return nil
+	}
+	return isNonFighterShip
+}
+
+func hasModifier(force Force, id string) bool {
+	for _, modifier := range force.Modifiers {
+		if modifier == id {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTech(force Force, id string) bool {
+	for _, technology := range force.Technologies {
+		if technology == id {
+			return true
+		}
+	}
+	return false
+}
+
+func isShip(profile UnitProfile) bool {
+	return profile.Ship
+}
+
+func isNonFighterShip(profile UnitProfile) bool {
+	return profile.Ship && profile.Type != Fighter
+}
+
+func isGroundForce(profile UnitProfile) bool {
+	return profile.GroundForce
+}
+
+func isFighter(profile UnitProfile) bool {
+	return profile.Type == Fighter
+}
+
+func anyUnit(UnitProfile) bool {
+	return true
+}
+
+func reverseUnitTypes(types []UnitType) []UnitType {
+	reversed := make([]UnitType, len(types))
+	for i := range types {
+		reversed[len(types)-1-i] = types[i]
+	}
+	return reversed
+}

@@ -1,0 +1,7 @@
+# Artwork supplied by whoever runs the server. Twilight Imperium art is copyrighted by
+# Fantasy Flight Games and must not be committed to this repository.
+icons/
+my-icons/
+
+# Build output
+/ti-resolver

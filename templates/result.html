@@ -1,0 +1,95 @@
+{{define "result.html"}}
+<article class="result">
+  <header class="result-header">
+    <p class="eyebrow">Activation resolved</p>
+    <h2>Space: <span class="winner">{{.Result.SpaceWinner}}</span></h2>
+    {{if .Result.PlanetWinner}}
+      <h2>Planet: <span class="winner">{{.Result.PlanetWinner}}</span></h2>
+    {{end}}
+    <p>{{len .Result.Phases}} timing windows resolved.</p>
+  </header>
+
+  <div class="survivors">
+    <section>
+      <h3>Attacker survivors</h3>
+      {{template "unit-list" (unitList .Result.AttackerUnits .Result.AttackerNames)}}
+    </section>
+    <section>
+      <h3>Defender survivors</h3>
+      {{template "unit-list" (unitList .Result.DefenderUnits .Result.DefenderNames)}}
+    </section>
+  </div>
+
+  <div class="phase-list">
+    {{range .Result.Phases}}
+      <details class="phase" open>
+        <summary>{{.Name}}</summary>
+        <p class="phase-description">{{.Description}}</p>
+        <div class="round-sides">
+          {{template "phase-side" (phaseSide "Attacker" .Attacker $.Result.AttackerNames)}}
+          {{template "phase-side" (phaseSide "Defender" .Defender $.Result.DefenderNames)}}
+        </div>
+      </details>
+    {{end}}
+  </div>
+
+  <details class="assumptions">
+    <summary>Resolution assumptions</summary>
+    <ul>
+      {{range .Result.Notes}}<li>{{.}}</li>{{end}}
+    </ul>
+  </details>
+</article>
+{{end}}
+
+{{define "phase-side"}}
+<section>
+  <h4>{{.Label}}{{if .Side.Dice}} · {{.Side.Hits}} hits{{end}}</h4>
+  {{if .Side.Dice}}{{template "dice" (diceList .Side.Dice .Names)}}{{end}}
+  {{if hasDamage .Side.Damage}}{{template "damage" (damageList .Side.Damage .Names)}}{{end}}
+  <div class="remaining">{{template "unit-list" (unitList .Side.Remaining .Names)}}</div>
+</section>
+{{end}}
+
+{{define "dice"}}
+<div class="dice" aria-label="Dice results">
+  {{$names := .Names}}
+  {{range .Dice}}
+    <span class="die {{if .Hit}}hit{{end}}" title="{{nameOf $names .Unit}} needs {{.Target}}+">{{.Value}}</span>
+  {{end}}
+</div>
+{{end}}
+
+{{define "damage"}}
+{{$names := .Names}}
+<p class="damage">
+  {{if .Damage.Cancelled}}{{.Damage.Cancelled}} cancelled · {{end}}
+  {{range $unit, $count := .Damage.Sustained}}{{if $count}}{{$count}} {{nameOf $names $unit}} sustained · {{end}}{{end}}
+  {{range $unit, $count := .Damage.Repaired}}{{if $count}}{{$count}} {{nameOf $names $unit}} repaired · {{end}}{{end}}
+  {{range $unit, $count := .Damage.Destroyed}}{{if $count}}{{$count}} {{nameOf $names $unit}} destroyed · {{end}}{{end}}
+  {{if .Damage.Unassigned}}{{.Damage.Unassigned}} excess{{end}}
+</p>
+{{end}}
+
+{{define "unit-list"}}
+{{$names := .Names}}
+<ul class="unit-list">
+  {{if unitCount .Units}}
+    {{range $unit, $count := .Units}}
+      {{if $count}}
+        <li>
+          {{$art := unitIcon $unit}}
+          {{if $art}}
+            <img class="unit-chip" src="{{$art}}" alt="">
+          {{else}}
+            <svg class="unit-chip" aria-hidden="true"><use href="#u-{{$unit}}"></use></svg>
+          {{end}}
+          <strong>{{$count}}×</strong> {{nameOf $names $unit}}
+        </li>
+      {{end}}
+    {{end}}
+  {{else}}
+    <li>None</li>
+  {{end}}
+</ul>
+{{end}}

@@ -1,0 +1,290 @@
+package web
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"fmt"
+	"html/template"
+	"io"
+	"io/fs"
+	mathrand "math/rand"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+
+	"github.com/miguelhrocha/ti-resolver/internal/combat"
+)
+
+type App struct {
+	templates *template.Template
+	static    fs.FS
+	icons     fs.FS
+	iconIndex map[string]string
+	random    io.Reader
+}
+
+type pageData struct {
+	Sides []forceData
+}
+
+type forceData struct {
+	Prefix         string
+	Label          string
+	ShipOrder      []combat.UnitType
+	GroundOrder    []combat.UnitType
+	Profiles       map[combat.UnitType]combat.UnitProfile
+	Factions       []combat.Faction
+	Technologies   []combat.Technology
+	Categories     []combat.ModifierCategory
+	ModifierGroups map[combat.ModifierCategory][]combat.Modifier
+}
+
+// genericFlagship describes the flagship row before a faction is chosen.
+const genericFlagship = "Choose a faction to load its flagship"
+
+type resultData struct {
+	Result   combat.Result
+	Profiles map[combat.UnitType]combat.UnitProfile
+}
+
+type unitInputData struct {
+	Prefix         string
+	Unit           combat.UnitType
+	Profile        combat.UnitProfile
+	UpgradeProfile combat.UnitProfile
+}
+
+type phaseSideData struct {
+	Label string
+	Side  combat.PhaseSide
+	Names map[combat.UnitType]string
+}
+
+type unitListData struct {
+	Units map[combat.UnitType]int
+	Names map[combat.UnitType]string
+}
+
+type diceData struct {
+	Dice  []combat.Die
+	Names map[combat.UnitType]string
+}
+
+type damageData struct {
+	Damage combat.Damage
+	Names  map[combat.UnitType]string
+}
+
+// New builds the application. iconsFS is optional: when it contains files named
+// factions/<faction-id>.<ext> or units/<unit>.<ext> those images replace the built-in
+// glyphs, which lets an operator supply artwork they are licensed to use.
+func New(templatesFS, staticFS, iconsFS fs.FS) (*App, error) {
+	iconIndex := indexIcons(iconsFS)
+	funcs := template.FuncMap{
+		"factionIcon":     func(id string) string { return iconIndex["factions/"+id] },
+		"unitIcon":        func(unit combat.UnitType) string { return iconIndex["units/"+string(unit)] },
+		"genericFlagship": func() string { return genericFlagship },
+		"lower":           strings.ToLower,
+		"unitInput": func(prefix string, unit combat.UnitType, profile combat.UnitProfile) unitInputData {
+			return unitInputData{
+				Prefix: prefix, Unit: unit, Profile: profile,
+				UpgradeProfile: combat.UpgradedProfiles[unit],
+			}
+		},
+		"phaseSide": func(label string, side combat.PhaseSide, names map[combat.UnitType]string) phaseSideData {
+			return phaseSideData{Label: label, Side: side, Names: names}
+		},
+		"unitList": func(units map[combat.UnitType]int, names map[combat.UnitType]string) unitListData {
+			return unitListData{Units: units, Names: names}
+		},
+		"diceList": func(dice []combat.Die, names map[combat.UnitType]string) diceData {
+			return diceData{Dice: dice, Names: names}
+		},
+		"damageList": func(damage combat.Damage, names map[combat.UnitType]string) damageData {
+			return damageData{Damage: damage, Names: names}
+		},
+		"nameOf": func(names map[combat.UnitType]string, unit combat.UnitType) string {
+			if name, ok := names[unit]; ok && name != "" {
+				return name
+			}
+			return combat.BaseProfiles[unit].Name
+		},
+		"unitCount": func(units map[combat.UnitType]int) int {
+			total := 0
+			for _, count := range units {
+				total += count
+			}
+			return total
+		},
+		"hasDamage": func(damage combat.Damage) bool {
+			if damage.Cancelled > 0 || damage.Unassigned > 0 {
+				return true
+			}
+			for _, counts := range []map[combat.UnitType]int{damage.Destroyed, damage.Sustained, damage.Repaired} {
+				for _, count := range counts {
+					if count > 0 {
+						return true
+					}
+				}
+			}
+			return false
+		},
+	}
+	templates, err := template.New("").Funcs(funcs).ParseFS(templatesFS, "templates/*.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse templates: %w", err)
+	}
+	return &App{
+		templates: templates,
+		static:    staticFS,
+		icons:     iconsFS,
+		iconIndex: iconIndex,
+		random:    rand.Reader,
+	}, nil
+}
+
+func (a *App) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", a.index)
+	mux.HandleFunc("POST /battle/resolve", a.resolve)
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(a.static)))
+	if a.icons != nil {
+		mux.Handle("GET /icons/", http.StripPrefix("/icons/", http.FileServerFS(a.icons)))
+	}
+	return mux
+}
+
+func (a *App) index(w http.ResponseWriter, _ *http.Request) {
+	base := forceData{
+		ShipOrder:      combat.ShipOrder,
+		GroundOrder:    combat.GroundOrder,
+		Profiles:       combat.BaseProfiles,
+		Factions:       combat.SortedFactions(),
+		Technologies:   combat.SortedTechnologies(),
+		Categories:     combat.ModifierCategories(),
+		ModifierGroups: combat.ModifierGroups(),
+	}
+	attacker := base
+	attacker.Prefix = "attacker"
+	attacker.Label = "Attacker"
+	defender := base
+	defender.Prefix = "defender"
+	defender.Label = "Defender"
+
+	if err := a.templates.ExecuteTemplate(w, "index.html", pageData{
+		Sides: []forceData{attacker, defender},
+	}); err != nil {
+		http.Error(w, "render page", http.StatusInternalServerError)
+	}
+}
+
+func (a *App) resolve(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form data", http.StatusBadRequest)
+		return
+	}
+	battle, err := parseBattle(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	seed, err := randomSeed(a.random)
+	if err != nil {
+		http.Error(w, "could not initialize dice roller", http.StatusInternalServerError)
+		return
+	}
+	result, err := combat.Resolve(battle, mathrand.New(mathrand.NewSource(seed)))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := a.templates.ExecuteTemplate(w, "result.html", resultData{
+		Result: result, Profiles: combat.BaseProfiles,
+	}); err != nil {
+		http.Error(w, "render result", http.StatusInternalServerError)
+	}
+}
+
+func parseBattle(r *http.Request) (combat.Battle, error) {
+	attacker, err := parseForce(r, "attacker", "Attacker")
+	if err != nil {
+		return combat.Battle{}, err
+	}
+	defender, err := parseForce(r, "defender", "Defender")
+	if err != nil {
+		return combat.Battle{}, err
+	}
+	return combat.Battle{
+		Attacker:        attacker,
+		Defender:        defender,
+		Invade:          r.Form.Has("invade"),
+		PlanetaryShield: r.Form.Has("planetary_shield"),
+	}, nil
+}
+
+func parseForce(r *http.Request, prefix, defaultName string) (combat.Force, error) {
+	name := r.FormValue(prefix + "_name")
+	if name == "" {
+		name = defaultName
+	}
+	force := combat.Force{
+		Name:         name,
+		Faction:      r.FormValue(prefix + "_faction"),
+		Units:        map[combat.UnitType]int{},
+		Upgrades:     map[combat.UnitType]bool{},
+		Modifiers:    r.Form[prefix+"_modifiers"],
+		Technologies: r.Form[prefix+"_technologies"],
+	}
+	for _, unit := range combat.UnitOrder {
+		raw := r.FormValue(prefix + "_" + string(unit))
+		if raw == "" {
+			continue
+		}
+		count, err := strconv.Atoi(raw)
+		if err != nil || count < 0 || count > 99 {
+			return combat.Force{}, fmt.Errorf("%s %s must be a number between 0 and 99", name, combat.BaseProfiles[unit].Name)
+		}
+		force.Units[unit] = count
+		force.Upgrades[unit] = r.Form.Has(prefix + "_upgrade_" + string(unit))
+	}
+	return force, nil
+}
+
+func randomSeed(source io.Reader) (int64, error) {
+	var seedBytes [8]byte
+	if _, err := io.ReadFull(source, seedBytes[:]); err != nil {
+		return 0, err
+	}
+	return int64(binary.LittleEndian.Uint64(seedBytes[:])), nil
+}
+
+// indexIcons maps "<kind>/<id>" to the URL of a user supplied image, if one exists.
+// Supported files are named after the faction or unit identifier, for example
+// factions/arborec.png or units/dreadnought.svg.
+func indexIcons(icons fs.FS) map[string]string {
+	index := map[string]string{}
+	if icons == nil {
+		return index
+	}
+	allowed := map[string]bool{".svg": true, ".png": true, ".webp": true, ".jpg": true, ".jpeg": true, ".gif": true}
+	for _, kind := range []string{"factions", "units"} {
+		entries, err := fs.ReadDir(icons, kind)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			extension := strings.ToLower(path.Ext(name))
+			if !allowed[extension] {
+				continue
+			}
+			id := strings.TrimSuffix(name, path.Ext(name))
+			index[kind+"/"+id] = "/icons/" + kind + "/" + name
+		}
+	}
+	return index
+}

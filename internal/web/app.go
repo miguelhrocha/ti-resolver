@@ -38,6 +38,8 @@ type forceData struct {
 	Technologies   []combat.Technology
 	Categories     []combat.ModifierCategory
 	ModifierGroups map[combat.ModifierCategory][]combat.Modifier
+	CasualtyOrder  []combat.UnitType
+	RetreatRounds  []int
 }
 
 // genericFlagship describes the flagship row before a faction is chosen.
@@ -104,6 +106,13 @@ func New(templatesFS, staticFS, iconsFS fs.FS) (*App, error) {
 		"damageList": func(damage combat.Damage, names map[combat.UnitType]string) damageData {
 			return damageData{Damage: damage, Names: names}
 		},
+		"unitCSV": func(units []combat.UnitType) string {
+			ids := make([]string, 0, len(units))
+			for _, unit := range units {
+				ids = append(ids, string(unit))
+			}
+			return strings.Join(ids, ",")
+		},
 		"nameOf": func(names map[combat.UnitType]string, unit combat.UnitType) string {
 			if name, ok := names[unit]; ok && name != "" {
 				return name
@@ -163,6 +172,8 @@ func (a *App) index(w http.ResponseWriter, _ *http.Request) {
 		Factions:       combat.SortedFactions(),
 		Technologies:   combat.SortedTechnologies(),
 		Categories:     combat.ModifierCategories(),
+		CasualtyOrder:  combat.CasualtyDefaultOrder(),
+		RetreatRounds:  []int{1, 2, 3, 4, 5},
 		ModifierGroups: combat.ModifierGroups(),
 	}
 	attacker := base
@@ -228,6 +239,14 @@ func parseForce(r *http.Request, prefix, defaultName string) (combat.Force, erro
 	if name == "" {
 		name = defaultName
 	}
+	retreatRound, err := parseCount(r, prefix+"_retreat_round", name, "retreat round")
+	if err != nil {
+		return combat.Force{}, err
+	}
+	retreatThreshold, err := parseCount(r, prefix+"_retreat_ships", name, "retreat ship threshold")
+	if err != nil {
+		return combat.Force{}, err
+	}
 	force := combat.Force{
 		Name:         name,
 		Faction:      r.FormValue(prefix + "_faction"),
@@ -235,6 +254,11 @@ func parseForce(r *http.Request, prefix, defaultName string) (combat.Force, erro
 		Upgrades:     map[combat.UnitType]bool{},
 		Modifiers:    r.Form[prefix+"_modifiers"],
 		Technologies: r.Form[prefix+"_technologies"],
+		Retreat: combat.Retreat{
+			Round:              retreatRound,
+			WhenShipsAtOrBelow: retreatThreshold,
+		},
+		CasualtyOrder: parseCasualtyOrder(r.FormValue(prefix + "_casualty_order")),
 	}
 	for _, unit := range combat.UnitOrder {
 		raw := r.FormValue(prefix + "_" + string(unit))
@@ -249,6 +273,41 @@ func parseForce(r *http.Request, prefix, defaultName string) (combat.Force, erro
 		force.Upgrades[unit] = r.Form.Has(prefix + "_upgrade_" + string(unit))
 	}
 	return force, nil
+}
+
+func parseCount(r *http.Request, field, name, label string) (int, error) {
+	raw := r.FormValue(field)
+	if raw == "" {
+		return 0, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 0 || value > 99 {
+		return 0, fmt.Errorf("%s %s must be a number between 0 and 99", name, label)
+	}
+	return value, nil
+}
+
+// parseCasualtyOrder reads the advanced casualty override, which the interface submits
+// as a comma separated list of unit identifiers. Unknown entries are ignored so a stale
+// form cannot break a battle; Validate still rejects anything malformed that survives.
+func parseCasualtyOrder(raw string) []combat.UnitType {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	seen := map[combat.UnitType]bool{}
+	var order []combat.UnitType
+	for _, entry := range strings.Split(raw, ",") {
+		unit := combat.UnitType(strings.TrimSpace(entry))
+		if unit == "" || seen[unit] {
+			continue
+		}
+		if _, ok := combat.BaseProfiles[unit]; !ok {
+			continue
+		}
+		seen[unit] = true
+		order = append(order, unit)
+	}
+	return order
 }
 
 func randomSeed(source io.Reader) (int64, error) {

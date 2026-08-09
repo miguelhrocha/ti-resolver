@@ -139,6 +139,43 @@ var ShipOrder = []UnitType{
 
 var GroundOrder = []UnitType{Infantry, Mech, PDS}
 
+// CasualtyDefaultOrder lists every unit in the order the engine destroys them by
+// default, cheapest first. It seeds the advanced casualty override in the interface.
+func CasualtyDefaultOrder() []UnitType {
+	order := make([]UnitType, len(UnitOrder))
+	copy(order, UnitOrder)
+	sort.SliceStable(order, func(i, j int) bool {
+		return BaseProfiles[order[i]].Casualty < BaseProfiles[order[j]].Casualty
+	})
+	return order
+}
+
+// Retreat describes when a side announces a retreat. A retreat is announced at the
+// start of a combat round and carried out at that round's Retreat step.
+type Retreat struct {
+	// Round announces a retreat at the start of this combat round. Zero never retreats.
+	Round int
+	// WhenShipsAtOrBelow announces a retreat at the start of any round that begins with
+	// this many ships or fewer. Zero disables the check.
+	WhenShipsAtOrBelow int
+}
+
+// Planned reports whether the side intends to retreat at all.
+func (r Retreat) Planned() bool {
+	return r.Round > 0 || r.WhenShipsAtOrBelow > 0
+}
+
+// Triggered reports whether a retreat is announced at the start of the given round.
+func (r Retreat) Triggered(round, ships int) bool {
+	if ships == 0 {
+		return false
+	}
+	if r.Round > 0 && round >= r.Round {
+		return true
+	}
+	return r.WhenShipsAtOrBelow > 0 && ships <= r.WhenShipsAtOrBelow
+}
+
 type Force struct {
 	Name         string
 	Faction      string
@@ -146,6 +183,10 @@ type Force struct {
 	Upgrades     map[UnitType]bool
 	Modifiers    []string
 	Technologies []string
+	Retreat      Retreat
+	// CasualtyOrder overrides which units this side loses first. Units left out keep
+	// their default position, cheapest first, after the listed ones.
+	CasualtyOrder []UnitType
 }
 
 type Battle struct {
@@ -190,6 +231,12 @@ type Result struct {
 	Phases        []Phase
 	AttackerUnits map[UnitType]int
 	DefenderUnits map[UnitType]int
+	// AttackerLosses and DefenderLosses tally every unit destroyed during the whole
+	// activation. Effects that capture or salvage destroyed units read these.
+	AttackerLosses map[UnitType]int
+	DefenderLosses map[UnitType]int
+	// Retreated names the side that withdrew, if any.
+	Retreated string
 	// AttackerNames and DefenderNames hold each side's unit names, which differ per
 	// faction: flagships, Hel-Titans, Spec Ops, and Super-Dreadnoughts all rename units.
 	AttackerNames map[UnitType]string
@@ -270,6 +317,22 @@ func (f Force) Validate() error {
 		if _, ok := Technologies[id]; !ok {
 			return fmt.Errorf("%s has unknown technology %q", f.Name, id)
 		}
+	}
+	if f.Retreat.Round < 0 || f.Retreat.Round > maxRounds {
+		return fmt.Errorf("%s retreat round must be between 0 and %d", f.Name, maxRounds)
+	}
+	if f.Retreat.WhenShipsAtOrBelow < 0 || f.Retreat.WhenShipsAtOrBelow > 99 {
+		return fmt.Errorf("%s retreat threshold must be between 0 and 99", f.Name)
+	}
+	seen := map[UnitType]bool{}
+	for _, unit := range f.CasualtyOrder {
+		if _, ok := BaseProfiles[unit]; !ok {
+			return fmt.Errorf("%s has unknown unit %q in its casualty order", f.Name, unit)
+		}
+		if seen[unit] {
+			return fmt.Errorf("%s lists %s twice in its casualty order", f.Name, BaseProfiles[unit].Name)
+		}
+		seen[unit] = true
 	}
 	return nil
 }

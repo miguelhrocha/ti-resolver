@@ -50,7 +50,10 @@ func Resolve(battle Battle, rng *rand.Rand) (Result, error) {
 		resolveInvasion(&result, &attacker, &defender, battle.PlanetaryShield, rng)
 	} else {
 		reason := "Invasion was not selected."
-		if battle.Invade {
+		switch {
+		case battle.Invade && result.Retreated == battle.Attacker.Name:
+			reason = "The attacker retreated, so no ground forces can be committed."
+		case battle.Invade:
 			reason = "The attacker did not win space combat, so invasion cannot begin."
 		}
 		result.Phases = append(result.Phases, snapshotPhase("Invasion · skipped", reason, attacker, defender))
@@ -60,13 +63,44 @@ func Resolve(battle Battle, rng *rand.Rand) (Result, error) {
 	result.DefenderUnits = cloneUnits(defender.units)
 	result.AttackerNames = UnitNames(battle.Attacker)
 	result.DefenderNames = UnitNames(battle.Defender)
-	result.Notes = []string{
+	result.AttackerLosses = totalDestroyed(result.Phases, func(phase Phase) PhaseSide { return phase.Attacker })
+	result.DefenderLosses = totalDestroyed(result.Phases, func(phase Phase) PhaseSide { return phase.Defender })
+	result.Notes = notesFor(battle, result)
+	return result, nil
+}
+
+// totalDestroyed tallies every unit one side lost across the whole activation.
+func totalDestroyed(phases []Phase, pick func(Phase) PhaseSide) map[UnitType]int {
+	losses := map[UnitType]int{}
+	for _, phase := range phases {
+		for unit, count := range pick(phase).Damage.Destroyed {
+			if count > 0 {
+				losses[unit] += count
+			}
+		}
+	}
+	return losses
+}
+
+func notesFor(battle Battle, result Result) []string {
+	notes := []string{
 		"Level I unit profiles are used unless that unit's upgrade technology is selected.",
-		"Casualties and Sustain Damage are assigned automatically.",
-		"No retreats are declared; each retreat timing window is still shown.",
 		"Technologies and faction abilities are used at every valid timing window.",
 	}
-	return result, nil
+	switch {
+	case result.Retreated != "":
+		notes = append(notes, result.Retreated+" retreated, so its withdrawn ships are survivors rather than losses.")
+	case battle.Attacker.Retreat.Planned() || battle.Defender.Retreat.Planned():
+		notes = append(notes, "A retreat was planned but never triggered before combat ended.")
+	default:
+		notes = append(notes, "No retreats are declared; each retreat timing window is still shown.")
+	}
+	if len(battle.Attacker.CasualtyOrder) > 0 || len(battle.Defender.CasualtyOrder) > 0 {
+		notes = append(notes, "A custom casualty order is in use. Opposing effects that restrict casualties still take precedence.")
+	} else {
+		notes = append(notes, "Casualties and Sustain Damage are assigned automatically.")
+	}
+	return notes
 }
 
 func resolveSpaceCannonOffense(result *Result, attacker, defender *sideState, rng roller) {
@@ -134,9 +168,12 @@ func resolveSpaceCombat(result *Result, attacker, defender *sideState, rng rolle
 		if countRole(*attacker, isShip) == 0 || countRole(*defender, isShip) == 0 {
 			break
 		}
+
+		// The defender announces first, which blocks the attacker from retreating this round.
+		retreating, announcement := announceRetreats(*attacker, *defender, round)
 		result.Phases = append(result.Phases, snapshotPhase(
 			fmt.Sprintf("Space combat · round %d · Announce retreats", round),
-			"Neither side is configured to retreat.",
+			announcement,
 			*attacker, *defender,
 		))
 
@@ -168,14 +205,56 @@ func resolveSpaceCombat(result *Result, attacker, defender *sideState, rng rolle
 			Defender:    phaseSide(nil, 0, defenderDamage, *defender),
 		})
 
-		if countRole(*attacker, isShip) > 0 && countRole(*defender, isShip) > 0 {
-			result.Phases = append(result.Phases, snapshotPhase(
-				fmt.Sprintf("Space combat · round %d · Retreat", round),
-				"No declared retreat; begin another combat round.",
-				*attacker, *defender,
-			))
+		if countRole(*attacker, isShip) == 0 || countRole(*defender, isShip) == 0 {
+			continue
+		}
+
+		description := "No declared retreat; begin another combat round."
+		if retreating != "" {
+			side := attacker
+			if retreating == defender.force.Name {
+				side = defender
+			}
+			if withdrawn := withdraw(side); withdrawn > 0 {
+				result.Retreated = retreating
+				description = fmt.Sprintf("%s retreats with %d ship(s), ending space combat.", retreating, withdrawn)
+			}
+		}
+		result.Phases = append(result.Phases, snapshotPhase(
+			fmt.Sprintf("Space combat · round %d · Retreat", round),
+			description,
+			*attacker, *defender,
+		))
+		if result.Retreated != "" {
+			return
 		}
 	}
+}
+
+// announceRetreats resolves the announce step. The defender announces first, and a
+// defender announcement prevents the attacker from announcing in the same round.
+func announceRetreats(attacker, defender sideState, round int) (string, string) {
+	if defender.force.Retreat.Triggered(round, countRole(defender, isShip)) {
+		return defender.force.Name, defender.force.Name + " announces a retreat. The attacker cannot announce one this round."
+	}
+	if attacker.force.Retreat.Triggered(round, countRole(attacker, isShip)) {
+		return attacker.force.Name, attacker.force.Name + " announces a retreat."
+	}
+	if attacker.force.Retreat.Planned() || defender.force.Retreat.Planned() {
+		return "", "No retreat is announced this round."
+	}
+	return "", "Neither side is configured to retreat."
+}
+
+// withdraw removes a side's ships from the system. They survive, so they are not losses.
+func withdraw(side *sideState) int {
+	withdrawn := 0
+	for _, unit := range ShipOrder {
+		withdrawn += side.units[unit]
+		side.units[unit] = 0
+		side.damaged[unit] = 0
+	}
+	return withdrawn
 }
 
 func resolveStartOfSpaceCombat(result *Result, attacker, defender *sideState, rng roller) {
@@ -570,10 +649,11 @@ func applyHits(side *sideState, hits int, options hitOptions) Damage {
 	return damage
 }
 
-// casualtyOrder lists eligible units cheapest first, moving prioritized units ahead when an
-// effect such as Graviton Laser System restricts which units may be chosen as casualties.
+// casualtyOrder lists eligible units cheapest first, applies the side's own casualty
+// override, then moves prioritized units ahead when an opposing effect such as Graviton
+// Laser System or the L1Z1X [0.0.1] restricts which units may be chosen as casualties.
 func casualtyOrder(side sideState, options hitOptions) []UnitType {
-	ordered := sortedUnitTypes(side.force, side.units, options.eligible)
+	ordered := applyCasualtyOverride(side.force, sortedUnitTypes(side.force, side.units, options.eligible))
 	if options.priority == nil {
 		return ordered
 	}
@@ -586,6 +666,31 @@ func casualtyOrder(side sideState, options hitOptions) []UnitType {
 		rest = append(rest, unit)
 	}
 	return append(preferred, rest...)
+}
+
+// applyCasualtyOverride reorders eligible units to match the side's chosen casualty
+// order. Units the player did not rank keep their default position after the ranked ones.
+func applyCasualtyOverride(force Force, ordered []UnitType) []UnitType {
+	if len(force.CasualtyOrder) == 0 {
+		return ordered
+	}
+	eligible := make(map[UnitType]bool, len(ordered))
+	for _, unit := range ordered {
+		eligible[unit] = true
+	}
+	ranked := make([]UnitType, 0, len(ordered))
+	for _, unit := range force.CasualtyOrder {
+		if eligible[unit] {
+			ranked = append(ranked, unit)
+			eligible[unit] = false
+		}
+	}
+	for _, unit := range ordered {
+		if eligible[unit] {
+			ranked = append(ranked, unit)
+		}
+	}
+	return ranked
 }
 
 func repairWithDuraniumArmor(side *sideState, damage *Damage) {

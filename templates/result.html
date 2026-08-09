@@ -7,6 +7,7 @@
       <h2>Planet: <span class="winner">{{.Result.PlanetWinner}}</span></h2>
     {{end}}
     <p>{{len .Result.Phases}} timing windows resolved.</p>
+    {{if .Result.Retreated}}<p class="retreat-note">{{.Result.Retreated}} retreated. Its withdrawn ships left the system intact.</p>{{end}}
   </header>
 
   <div class="survivors">
@@ -17,6 +18,19 @@
     <section>
       <h3>Defender survivors</h3>
       {{template "unit-list" (unitList .Result.DefenderUnits .Result.DefenderNames)}}
+    </section>
+  </div>
+
+  <h3 class="losses-heading">Destroyed units</h3>
+  <p class="field-help">Everything removed from the board across the whole activation, for effects that capture, salvage, or score destroyed units.</p>
+  <div class="survivors losses">
+    <section>
+      <h4>Attacker lost {{unitCount .Result.AttackerLosses}}</h4>
+      {{template "unit-list" (unitList .Result.AttackerLosses .Result.AttackerNames)}}
+    </section>
+    <section>
+      <h4>Defender lost {{unitCount .Result.DefenderLosses}}</h4>
+      {{template "unit-list" (unitList .Result.DefenderLosses .Result.DefenderNames)}}
     </section>
   </div>
 

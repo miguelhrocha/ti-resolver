@@ -435,3 +435,201 @@ func TestEveryFactionPairingResolves(t *testing.T) {
 		}
 	}
 }
+
+func TestLossesTallyEveryDestroyedUnit(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 3, Fighter: 2, Infantry: 2}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Cruiser: 3, Fighter: 2, Infantry: 2}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, side := range []struct {
+		name      string
+		start     map[UnitType]int
+		losses    map[UnitType]int
+		survivors map[UnitType]int
+	}{
+		{"attacker", battle.Attacker.Units, result.AttackerLosses, result.AttackerUnits},
+		{"defender", battle.Defender.Units, result.DefenderLosses, result.DefenderUnits},
+	} {
+		for unit, started := range side.start {
+			if got := side.losses[unit] + side.survivors[unit]; got != started {
+				t.Errorf("%s %s: %d lost + %d survived = %d, want %d",
+					side.name, unit, side.losses[unit], side.survivors[unit], got, started)
+			}
+		}
+	}
+
+	total := 0
+	for _, count := range result.AttackerLosses {
+		total += count
+	}
+	for _, count := range result.DefenderLosses {
+		total += count
+	}
+	if total == 0 {
+		t.Fatal("expected at least one unit to be destroyed")
+	}
+}
+
+func TestRetreatedShipsCountAsSurvivorsNotLosses(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{
+			Name:    "Attacker",
+			Units:   map[UnitType]int{Carrier: 2, Fighter: 3, Infantry: 2},
+			Retreat: Retreat{Round: 1},
+		},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Dreadnought: 2}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(6)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if result.Retreated != "Attacker" {
+		t.Fatalf("retreated = %q, want Attacker", result.Retreated)
+	}
+	if result.SpaceWinner != "Defender" {
+		t.Fatalf("space winner = %q, want Defender", result.SpaceWinner)
+	}
+	if countShips := result.AttackerUnits[Carrier] + result.AttackerUnits[Fighter]; countShips != 0 {
+		t.Fatalf("retreating ships remained in the system: %d", countShips)
+	}
+	// Ships that withdrew are not destroyed, so they must not appear as losses.
+	survivingCarriers := 2 - result.AttackerLosses[Carrier]
+	if survivingCarriers < 1 {
+		t.Fatalf("carriers lost = %d, want fewer than 2", result.AttackerLosses[Carrier])
+	}
+
+	var retreatPhase Phase
+	for _, phase := range result.Phases {
+		if strings.Contains(phase.Name, "Retreat") && strings.Contains(phase.Description, "retreats with") {
+			retreatPhase = phase
+		}
+	}
+	if retreatPhase.Name == "" {
+		t.Fatal("expected a retreat phase describing the withdrawal")
+	}
+	last := result.Phases[len(result.Phases)-1]
+	if !strings.Contains(last.Description, "attacker retreated") {
+		t.Fatalf("last phase = %q / %q, want the invasion to be skipped because of the retreat", last.Name, last.Description)
+	}
+}
+
+func TestDefenderRetreatBlocksTheAttackerAnnouncement(t *testing.T) {
+	attacker, defender := "Attacker", "Defender"
+	// Carriers hit on 9+ and there are far more of them than possible hits in one round,
+	// so both fleets are guaranteed to still be in the system at the Retreat step.
+	both := Battle{
+		Attacker: Force{Name: attacker, Units: map[UnitType]int{Carrier: 20}, Retreat: Retreat{Round: 1}},
+		Defender: Force{Name: defender, Units: map[UnitType]int{Carrier: 20}, Retreat: Retreat{Round: 1}},
+	}
+	result, err := Resolve(both, rand.New(rand.NewSource(8)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Retreated != defender {
+		t.Fatalf("retreated = %q, want the defender to announce first", result.Retreated)
+	}
+	if result.SpaceWinner != attacker {
+		t.Fatalf("space winner = %q, want %q", result.SpaceWinner, attacker)
+	}
+}
+
+func TestRetreatThresholdTriggersOnShipCount(t *testing.T) {
+	side := Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 3}, Retreat: Retreat{WhenShipsAtOrBelow: 2}}
+	if side.Retreat.Triggered(1, 3) {
+		t.Fatal("3 ships is above the threshold of 2")
+	}
+	if !side.Retreat.Triggered(1, 2) {
+		t.Fatal("2 ships must trigger the threshold")
+	}
+	if side.Retreat.Triggered(1, 0) {
+		t.Fatal("a side with no ships cannot retreat")
+	}
+
+	never := Retreat{}
+	if never.Planned() || never.Triggered(5, 1) {
+		t.Fatal("an empty retreat plan never triggers")
+	}
+}
+
+func TestCasualtyOverrideChoosesWhichUnitsDieFirst(t *testing.T) {
+	units := map[UnitType]int{Fighter: 2, Cruiser: 2}
+
+	byDefault := newSideState(Force{Name: "Default", Units: cloneUnits(units)})
+	damage := applyHits(&byDefault, 2, hitOptions{eligible: isShip})
+	if damage.Destroyed[Fighter] != 2 {
+		t.Fatalf("default casualties = %#v, want the fighters destroyed first", damage.Destroyed)
+	}
+
+	overridden := newSideState(Force{
+		Name:          "Override",
+		Units:         cloneUnits(units),
+		CasualtyOrder: []UnitType{Cruiser, Fighter},
+	})
+	damage = applyHits(&overridden, 2, hitOptions{eligible: isShip})
+	if damage.Destroyed[Cruiser] != 2 || damage.Destroyed[Fighter] != 0 {
+		t.Fatalf("overridden casualties = %#v, want the cruisers destroyed first", damage.Destroyed)
+	}
+	if overridden.units[Fighter] != 2 {
+		t.Fatalf("fighters remaining = %d, want 2", overridden.units[Fighter])
+	}
+}
+
+func TestCasualtyOverrideKeepsUnrankedUnitsInDefaultOrder(t *testing.T) {
+	side := newSideState(Force{
+		Name:          "Override",
+		Units:         map[UnitType]int{Fighter: 1, Destroyer: 1, Cruiser: 1, Dreadnought: 1},
+		CasualtyOrder: []UnitType{Dreadnought},
+	})
+
+	order := casualtyOrder(side, hitOptions{eligible: isShip})
+	want := []UnitType{Dreadnought, Fighter, Destroyer, Cruiser}
+	if len(order) != len(want) {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("order = %v, want %v", order, want)
+		}
+	}
+}
+
+func TestOpposingRestrictionsOutrankTheCasualtyOverride(t *testing.T) {
+	// Graviton Laser System forces non-fighter ships to be chosen even when the owner
+	// asked to lose fighters first.
+	side := newSideState(Force{
+		Name:          "Override",
+		Units:         map[UnitType]int{Fighter: 2, Cruiser: 1},
+		CasualtyOrder: []UnitType{Fighter, Cruiser},
+	})
+
+	damage := applyHits(&side, 1, hitOptions{
+		eligible: isShip,
+		priority: gravitonPriority(Force{Technologies: []string{"graviton-laser-system"}}),
+	})
+	if damage.Destroyed[Cruiser] != 1 {
+		t.Fatalf("damage = %#v, want the cruiser destroyed", damage.Destroyed)
+	}
+}
+
+func TestCasualtyOverrideIsValidated(t *testing.T) {
+	unknown := Force{Name: "Attacker", CasualtyOrder: []UnitType{"battlecruiser"}}
+	if err := unknown.Validate(); err == nil {
+		t.Fatal("expected an unknown unit in the casualty order to be rejected")
+	}
+	duplicate := Force{Name: "Attacker", CasualtyOrder: []UnitType{Cruiser, Cruiser}}
+	if err := duplicate.Validate(); err == nil {
+		t.Fatal("expected a duplicated unit in the casualty order to be rejected")
+	}
+	badRound := Force{Name: "Attacker", Retreat: Retreat{Round: -1}}
+	if err := badRound.Validate(); err == nil {
+		t.Fatal("expected a negative retreat round to be rejected")
+	}
+}

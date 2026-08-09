@@ -200,6 +200,22 @@
     {{end}}
   </div>
 
+  <h2>Retreat</h2>
+  <div class="retreat">
+    <label>
+      Announce retreat in
+      <select name="{{.Prefix}}_retreat_round">
+        <option value="0" selected>Never</option>
+        {{range .RetreatRounds}}<option value="{{.}}">Round {{.}}</option>{{end}}
+      </select>
+    </label>
+    <label>
+      …or when ships drop to
+      <input type="number" name="{{.Prefix}}_retreat_ships" value="0" min="0" max="99">
+    </label>
+  </div>
+  <p class="field-help">A retreat is announced at the start of a round and carried out at that round&#39;s Retreat step. The defender announces first, which blocks the attacker from announcing one that round. Ships that withdraw count as survivors, not losses. A ship threshold of 0 disables that check.</p>
+
   <h2>Effects in play</h2>
   <div class="effects">
     {{range .Categories}}
@@ -215,6 +231,55 @@
       </details>
     {{end}}
   </div>
+
+  {{$default := unitCSV .CasualtyOrder}}
+  <details class="advanced">
+    <summary>Advanced · casualty priority</summary>
+    <p class="field-help">Units are destroyed from the top of this list down, and Sustain Damage is used from the bottom up. Reorder it to override which units this side loses first. Opposing effects that restrict casualties, such as Graviton Laser System or the L1Z1X [0.0.1], still take precedence.</p>
+    <input type="hidden" name="{{.Prefix}}_casualty_order" id="{{.Prefix}}-casualty-order" value="{{$default}}">
+    <ol class="casualty-list" id="{{.Prefix}}-casualty-list"
+        _="on reorder
+             set order to []
+             for item in <li.casualty-item/> in me
+               append (the @data-unit of item) to order
+             end
+             set #{{.Prefix}}-casualty-order.value to order.join(',')">
+      {{range .CasualtyOrder}}
+        {{$art := unitIcon .}}
+        <li class="casualty-item" data-unit="{{.}}">
+          {{if $art}}
+            <img class="unit-chip" src="{{$art}}" alt="">
+          {{else}}
+            <svg class="unit-chip" aria-hidden="true"><use href="#u-{{.}}"></use></svg>
+          {{end}}
+          <span>{{(index $.Profiles .).Name}}</span>
+          <button type="button" class="move" aria-label="Lose this unit earlier"
+                  _="on click
+                       set item to closest <li.casualty-item/>
+                       set earlier to item.previousElementSibling
+                       if earlier exists
+                         call item.parentElement.insertBefore(item, earlier)
+                         send reorder to #{{$.Prefix}}-casualty-list
+                       end">↑</button>
+          <button type="button" class="move" aria-label="Lose this unit later"
+                  _="on click
+                       set item to closest <li.casualty-item/>
+                       set later to item.nextElementSibling
+                       if later exists
+                         call item.parentElement.insertBefore(later, item)
+                         send reorder to #{{$.Prefix}}-casualty-list
+                       end">↓</button>
+        </li>
+      {{end}}
+    </ol>
+    <button type="button" class="reset"
+            _="on click
+                 set list to #{{.Prefix}}-casualty-list
+                 for unit in '{{$default}}'.split(',')
+                   call list.appendChild(list.querySelector('[data-unit=' + unit + ']'))
+                 end
+                 send reorder to list">Reset to default</button>
+  </details>
 </fieldset>
 {{end}}
 

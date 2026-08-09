@@ -78,11 +78,29 @@ Other factions are selectable but currently contribute no combat modifier.
 
 Morale Boost, Fighter Prototype, Shields Holding, Prophecy of Ixth, and Publicize Weapon Schematics. Flagship abilities are no longer checkboxes: they follow the faction you pick.
 
+### Retreat
+
+Each side can plan a retreat independently, either on a fixed round or as soon as its surviving ships drop to a threshold. Retreats follow the real timing: they are announced at the start of a round and executed in that round's Retreat step, so the announcing side still rolls and still takes hits that round.
+
+The defender announces first, and doing so blocks the attacker from announcing a retreat in the same round. Withdrawn ships leave the system intact, so they count as survivors and never appear in the destroyed-units summary. If the attacker retreats, the invasion is skipped.
+
+A side that is wiped out during the round it announced simply dies: there is nothing left to withdraw, and no retreat is recorded.
+
+### Destroyed units
+
+Every result page ends with a per-side tally of everything removed from the board across the whole activation, including Space Cannon, Anti-Fighter Barrage, Bombardment, and ground combat. Units are listed under their faction-specific names, which is what you need for effects that capture, salvage, or score destroyed units, such as the Vuil'raith Cabal's Devour or the Nekro Virus.
+
+### Casualty priority (advanced)
+
+By default the resolver assigns hits from the lowest-value eligible unit upward. The advanced panel on each side lets you reorder that priority list, which also flips the Sustain Damage order so your most-protected units sustain first.
+
+Restrictions imposed by your opponent still outrank your own preference. Graviton Laser System and the L1Z1X [0.0.1] force non-fighter casualties regardless of how you order the list.
+
 ## Automatic-resolution assumptions
 
-The resolver uses every eligible unit ability, commits every configured attacking ground force, never retreats, sustains damage before destroying units, and assigns casualties from the lowest-value eligible unit upward.
+The resolver uses every eligible unit ability, commits every configured attacking ground force, retreats only when you plan one, sustains damage before destroying units, and assigns casualties from the lowest-value eligible unit upward unless you override the priority.
 
-Remaining faction abilities, leaders, relics, transport capacity, pre-combat action-card decisions, and player-selected casualties still require dedicated rule hooks. The engine exposes each timing window separately so those effects can be added without coupling them to the HTTP layer.
+Remaining faction abilities, leaders, relics, transport capacity, pre-combat action-card decisions, and round-by-round interactive casualty picks still require dedicated rule hooks. The engine exposes each timing window separately so those effects can be added without coupling them to the HTTP layer.
 
 ## Artwork
 

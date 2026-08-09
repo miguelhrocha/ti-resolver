@@ -215,3 +215,113 @@ func TestResultNamesFactionSpecificUnits(t *testing.T) {
 		t.Error("result log still shows the generic flagship name")
 	}
 }
+
+func TestIndexRendersRetreatAndCasualtyControls(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`name="attacker_retreat_round"`,
+		`name="defender_retreat_ships"`,
+		`name="attacker_casualty_order"`,
+		`id="defender-casualty-list"`,
+		`data-unit="war_sun"`,
+		`value="fighter,infantry,mech,destroyer,cruiser,carrier,dreadnought,flagship,war_sun,pds"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index page is missing %q", want)
+		}
+	}
+}
+
+func TestResolveHonoursTheCasualtyOverride(t *testing.T) {
+	base := url.Values{
+		"attacker_name":    {"Attacker"},
+		"attacker_cruiser": {"4"},
+		"defender_name":    {"Defender"},
+		"defender_fighter": {"3"},
+		"defender_cruiser": {"3"},
+	}
+	protectFighters := url.Values{}
+	for key, value := range base {
+		protectFighters[key] = value
+	}
+	protectFighters.Set("defender_casualty_order", "cruiser,fighter")
+
+	resolve := func(form url.Values) string {
+		request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader(form.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		recorder := httptest.NewRecorder()
+		newTestApp(t).Handler().ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+		}
+		return recorder.Body.String()
+	}
+
+	if !strings.Contains(resolve(base), "Fighter destroyed") {
+		t.Error("by default the defender should lose fighters first")
+	}
+	overridden := resolve(protectFighters)
+	if strings.Contains(overridden, "Fighter destroyed") {
+		t.Error("the override asked for cruisers to be lost before fighters")
+	}
+	if !strings.Contains(overridden, "Cruiser destroyed") {
+		t.Error("expected cruisers to be destroyed under the override")
+	}
+	if !strings.Contains(overridden, "custom casualty order") {
+		t.Error("expected the assumptions to mention the custom casualty order")
+	}
+}
+
+func TestResolveHonoursARetreat(t *testing.T) {
+	form := url.Values{
+		"attacker_name":          {"Attacker"},
+		"attacker_carrier":       {"20"},
+		"attacker_infantry":      {"2"},
+		"attacker_retreat_round": {"1"},
+		"defender_name":          {"Defender"},
+		"defender_carrier":       {"20"},
+		"invade":                 {"on"},
+	}
+	request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+
+	newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	for _, want := range []string{
+		"Attacker retreats with",
+		"Attacker retreated",
+		"attacker retreated, so no ground forces can be committed",
+		"Destroyed units",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("result page is missing %q", want)
+		}
+	}
+}
+
+func TestResolveRejectsAnInvalidRetreatThreshold(t *testing.T) {
+	form := url.Values{
+		"attacker_name":          {"Attacker"},
+		"attacker_cruiser":       {"1"},
+		"attacker_retreat_ships": {"-4"},
+		"defender_name":          {"Defender"},
+		"defender_cruiser":       {"1"},
+	}
+	request := httptest.NewRequest(http.MethodPost, "/battle/resolve", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+
+	newTestApp(t).Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", recorder.Code)
+	}
+}

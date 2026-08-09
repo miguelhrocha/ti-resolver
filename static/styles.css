@@ -493,3 +493,82 @@ button.primary {
   .unit { grid-template-columns: 1fr; }
   .resolve-bar { align-items: stretch; flex-direction: column; }
 }
+
+/* Retreat and advanced options */
+.retreat {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: .6rem;
+}
+
+.retreat label {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  font-size: .8rem;
+  color: var(--muted);
+}
+
+.retreat select, .retreat input {
+  padding: .4rem .55rem;
+  border-radius: .5rem;
+  border: 1px solid var(--line);
+  background: var(--panel-light);
+  color: var(--text);
+  font: inherit;
+}
+
+.advanced { margin-top: .9rem; }
+
+.casualty-list {
+  list-style: none;
+  counter-reset: casualty;
+  margin: .5rem 0;
+  padding: 0;
+  display: grid;
+  gap: .3rem;
+}
+
+.casualty-item {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .35rem .5rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--panel-light);
+  font-size: .85rem;
+}
+
+.casualty-item::before {
+  counter-increment: casualty;
+  content: counter(casualty);
+  min-width: 1.2rem;
+  color: var(--muted);
+  font-size: .7rem;
+  font-weight: 800;
+}
+
+.casualty-item span { flex: 1; }
+
+.casualty-item .move, .advanced .reset {
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+
+.casualty-item .move { padding: .1rem .45rem; line-height: 1.4; }
+.advanced .reset { padding: .35rem .7rem; font-size: .8rem; }
+.casualty-item .move:hover, .advanced .reset:hover { background: var(--panel-light); border-color: var(--cyan); }
+
+.losses-heading { margin-bottom: .2rem; }
+.losses section { border-color: var(--danger); }
+
+.retreat-note {
+  margin: .4rem 0 0;
+  color: var(--gold);
+  font-size: .85rem;
+}

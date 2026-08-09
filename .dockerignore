@@ -1,0 +1,9 @@
+.git
+.gitignore
+README.md
+deploy/
+.dockerignore
+icons/
+my-icons/
+/ti-resolver
+*_test.go

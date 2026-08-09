@@ -361,3 +361,89 @@ func TestResolveRejectsAnInvalidRetreatThreshold(t *testing.T) {
 		t.Fatalf("status = %d, want 400", recorder.Code)
 	}
 }
+
+func TestSecurityHeadersAndHealth(t *testing.T) {
+	handler := newTestApp(t).Handler()
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "ok" {
+		t.Fatalf("health = %d %q", recorder.Code, recorder.Body.String())
+	}
+
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	header := recorder.Header()
+	for name, want := range map[string]string{
+		"X-Content-Type-Options":     "nosniff",
+		"Referrer-Policy":            "no-referrer",
+		"Cross-Origin-Opener-Policy": "same-origin",
+	} {
+		if got := header.Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	policy := header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "script-src 'self' https://unpkg.com", "img-src 'self' data:", "frame-ancestors 'none'"} {
+		if !strings.Contains(policy, want) {
+			t.Errorf("policy %q is missing %q", policy, want)
+		}
+	}
+	if strings.Contains(policy, "unsafe-inline") || strings.Contains(policy, "unsafe-eval") {
+		t.Errorf("policy must stay strict, got %q", policy)
+	}
+
+	// HSTS is meaningless and misleading on plain HTTP.
+	if got := header.Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("unexpected HSTS over plain HTTP: %q", got)
+	}
+}
+
+func TestHSTSFollowsTheForwardedProtocol(t *testing.T) {
+	handler := newTestApp(t).Handler()
+	for _, testCase := range []struct {
+		forwarded string
+		want      bool
+	}{
+		{"https", true},
+		{"https, http", true},
+		{" HTTPS ", true},
+		{"http", false},
+		{"", false},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		if testCase.forwarded != "" {
+			request.Header.Set("X-Forwarded-Proto", testCase.forwarded)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		got := recorder.Header().Get("Strict-Transport-Security") != ""
+		if got != testCase.want {
+			t.Errorf("X-Forwarded-Proto %q: HSTS present = %v, want %v", testCase.forwarded, got, testCase.want)
+		}
+	}
+}
+
+// The strict style-src policy only holds while htmx is told not to inject its own
+// <style> element, which it does through this meta tag.
+func TestIndexDisablesHtmxIndicatorStylesAndPinsScripts(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`name="htmx-config"`,
+		`"includeIndicatorStyles":false`,
+		`integrity="sha384-`,
+		`crossorigin="anonymous"`,
+		`htmx.org@2.0.8/dist/htmx.min.js`,
+		`hyperscript.org@0.9.14/dist/_hyperscript.min.js`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<style") || strings.Contains(body, " style=") {
+		t.Error("inline styles would violate the Content-Security-Policy")
+	}
+}

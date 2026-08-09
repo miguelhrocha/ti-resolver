@@ -5,9 +5,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TI Battle Resolver</title>
+  <!-- htmx otherwise injects a <style> element for its indicator defaults, which a
+       strict style-src policy blocks. This page styles .htmx-request itself. -->
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
   <link rel="stylesheet" href="/static/styles.css">
-  <script src="https://unpkg.com/htmx.org@2.0.8"></script>
-  <script src="https://unpkg.com/hyperscript.org@0.9.14"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.8/dist/htmx.min.js"
+          integrity="sha384-/TgkGk7p307TH7EXJDuUlgG3Ce1UVolAOFopFekQkkXihi5u/6OCvVKyz1W+idaz"
+          crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/hyperscript.org@0.9.14/dist/_hyperscript.min.js"
+          integrity="sha384-NzchC8z9HmP/Ed8cheGl9XuSrFSkDNHPiDl+ujbHE0F0I7tWC4rUnwPXP+7IvVZv"
+          crossorigin="anonymous"></script>
 </head>
 <body>
   {{template "sprite"}}

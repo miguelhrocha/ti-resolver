@@ -160,11 +160,61 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", a.index)
 	mux.HandleFunc("POST /battle/resolve", a.resolve)
+	mux.HandleFunc("GET /healthz", health)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(a.static)))
 	if a.icons != nil {
 		mux.Handle("GET /icons/", http.StripPrefix("/icons/", http.FileServerFS(a.icons)))
 	}
-	return mux
+	return secureHeaders(mux)
+}
+
+// health is a cheap readiness probe, so a platform health check does not have to render
+// the whole page on every poll.
+func health(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, "ok")
+}
+
+// contentSecurityPolicy is deliberately strict. The page has no inline <script> and no
+// inline event handlers: hyperscript reads _ attributes, so 'unsafe-inline' is not needed.
+// data: is required for the select caret, which CSS draws with an inline SVG.
+const contentSecurityPolicy = "default-src 'none'; " +
+	"script-src 'self' https://unpkg.com; " +
+	"style-src 'self'; " +
+	"img-src 'self' data:; " +
+	"connect-src 'self'; " +
+	"form-action 'self'; " +
+	"base-uri 'none'; " +
+	"frame-ancestors 'none'"
+
+// secureHeaders applies defence-in-depth headers. HSTS is only sent when the request
+// actually arrived over TLS, either directly or through a proxy that terminated it.
+func secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := w.Header()
+		header.Set("Content-Security-Policy", contentSecurityPolicy)
+		header.Set("X-Content-Type-Options", "nosniff")
+		header.Set("Referrer-Policy", "no-referrer")
+		header.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if servedOverTLS(r) {
+			// Browsers ignore this header on plain HTTP, so a spoofed forwarded
+			// header cannot be used to lock anyone out.
+			header.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func servedOverTLS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	if index := strings.IndexByte(proto, ','); index >= 0 {
+		proto = proto[:index]
+	}
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
 }
 
 func (a *App) index(w http.ResponseWriter, _ *http.Request) {

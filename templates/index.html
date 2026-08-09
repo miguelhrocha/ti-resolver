@@ -13,42 +13,49 @@
   {{template "sprite"}}
 
   <header class="hero">
-    <p class="eyebrow">Twilight Imperium 4th Edition + Prophecy of Kings</p>
-    <h1>Battle Resolver</h1>
-    <p>Resolve Space Cannon, Anti-Fighter Barrage, space combat, and the complete invasion sequence.</p>
+    <p class="eyebrow">Twilight Imperium 4th Edition <span class="dot"></span> Prophecy of Kings</p>
+    <h1>Battle<span class="accent">Resolver</span></h1>
+    <p class="lede">Roll a whole activation at once: Space Cannon Offense, Anti-Fighter Barrage, every round of space combat, and the complete invasion sequence.</p>
   </header>
 
   <main>
-    <form hx-post="/battle/resolve" hx-target="#battle-result" hx-swap="innerHTML">
-      <section class="fleets">
+    <form hx-post="/battle/resolve" hx-target="#battle-result" hx-swap="innerHTML"
+          hx-indicator="#resolve-button">
+      <div class="fleets">
         {{range .Sides}}
           {{template "force" .}}
         {{end}}
-      </section>
+      </div>
 
-      <section class="battle-options">
-        <h2>System and invasion</h2>
+      <section class="panel battle-options">
+        <div class="section-head">
+          <h2>System and invasion</h2>
+          <span class="rule"></span>
+        </div>
         <label class="toggle">
           <input type="checkbox" name="invade" checked>
-          <span><strong>Resolve an invasion after space combat</strong><small>Requires the attacker to win in space and have surviving ground forces.</small></span>
+          <span><strong>Resolve an invasion after space combat</strong><small>Requires the attacker to win in space and still have ground forces aboard.</small></span>
         </label>
         <label class="toggle">
           <input type="checkbox" name="planetary_shield">
-          <span><strong>Defending planet has Planetary Shield</strong><small>Prevents Bombardment unless the attacker has a War Sun.</small></span>
+          <span><strong>Defending planet has Planetary Shield</strong><small>Prevents Bombardment unless the attacker brings a War Sun.</small></span>
         </label>
       </section>
 
       <div class="resolve-bar">
-        <button type="submit" class="primary">
+        <button type="submit" class="primary" id="resolve-button">
           <span class="ready">Resolve activation</span>
-          <span class="loading">Rolling dice…</span>
+          <span class="loading">Rolling dice<span class="ellipsis">…</span></span>
         </button>
-        <p>Level I is the default. The flagship follows the faction you pick; upgrades and technologies are per side.</p>
+        <p>Every unit starts at Level I. The flagship follows the faction you pick; upgrades, technology, and retreats are set per side.</p>
       </div>
     </form>
 
     <section id="battle-result" aria-live="polite">
-      <div class="empty-state">The complete combat and invasion log will appear here.</div>
+      <div class="empty-state">
+        <svg class="empty-mark" aria-hidden="true"><use href="#u-cruiser"></use></svg>
+        <p>The complete combat and invasion log will appear here.</p>
+      </div>
     </section>
   </main>
 </body>
@@ -56,22 +63,61 @@
 {{end}}
 
 {{define "force"}}
-<fieldset class="fleet">
-  <legend>{{.Label}}</legend>
+<fieldset class="fleet panel" data-side="{{.Prefix}}"
+          _="on load or input or tally
+               set ships to 0
+               set ground to 0
+               for box in <input.count/> in me
+                 set amount to box.value as Int
+                 set row to box.closest('.unit')
+                 if amount > 0
+                   add .active to row
+                   if the @data-group of box is 'ship'
+                     set ships to ships + amount
+                   else
+                     set ground to ground + amount
+                   end
+                 else
+                   remove .active from row
+                 end
+               end
+               set #{{.Prefix}}-tally-ships.textContent to ships
+               set #{{.Prefix}}-tally-ground.textContent to ground">
+  <legend class="sr-only">{{.Label}}</legend>
+
+  <header class="fleet-head">
+    <div class="fleet-title">
+      <span class="side-pip" aria-hidden="true"></span>
+      <span>
+        <strong>{{.Label}}</strong>
+        <small>{{.Role}}</small>
+      </span>
+    </div>
+    <div class="tally" role="status" aria-label="{{.Label}} fleet size">
+      <span class="tally-cell"><b id="{{.Prefix}}-tally-ships">0</b> ships</span>
+      <span class="tally-cell"><b id="{{.Prefix}}-tally-ground">0</b> ground</span>
+    </div>
+  </header>
+  <p class="fleet-blurb">{{.Blurb}}</p>
 
   <div class="identity">
-    <label>
-      Force name
-      <input name="{{.Prefix}}_name" value="{{.Label}}" maxlength="40">
+    <label class="field">
+      <span class="field-label">Force name</span>
+      <input class="control" name="{{.Prefix}}_name" value="{{.Label}}" maxlength="40">
     </label>
 
     <div class="field">
       <span class="field-label">Faction</span>
       <div class="combo" id="{{.Prefix}}-combo" _="on click elsewhere remove .open from me">
         <input type="hidden" id="{{.Prefix}}-faction-value" name="{{.Prefix}}_faction" value="">
-        <button type="button" class="combo-trigger" aria-haspopup="listbox"
+        <button type="button" class="control combo-trigger" aria-haspopup="listbox" aria-expanded="false"
                 _="on click
                      toggle .open on #{{.Prefix}}-combo
+                     if #{{.Prefix}}-combo matches .open
+                       set @aria-expanded of me to 'true'
+                     else
+                       set @aria-expanded of me to 'false'
+                     end
                      set #{{.Prefix}}-faction-search.value to ''
                      send search to #{{.Prefix}}-faction-search
                      call #{{.Prefix}}-faction-search.focus()">
@@ -83,7 +129,7 @@
 
         <div class="combo-menu" role="listbox">
           <div class="combo-search">
-            <input type="search" id="{{.Prefix}}-faction-search" placeholder="Search factions" autocomplete="off"
+            <input type="search" id="{{.Prefix}}-faction-search" placeholder="Search factions or flagships" autocomplete="off"
                    aria-label="Search factions"
                    _="on input or search
                         set query to my value.toLowerCase().trim()
@@ -105,7 +151,8 @@
                       on keydown[key is 'Enter']
                         halt the event
                       on keydown[key is 'Escape']
-                        remove .open from #{{.Prefix}}-combo">
+                        remove .open from #{{.Prefix}}-combo
+                        set @aria-expanded of #{{.Prefix}}-combo.querySelector('.combo-trigger') to 'false'">
           </div>
 
           {{$noFactionIcon := factionIcon "generic"}}
@@ -175,22 +222,38 @@
     </div>
   </div>
 
-  <h2>Ships</h2>
+  <div class="section-head">
+    <h3>Ships</h3>
+    <span class="rule"></span>
+    <button type="button" class="ghost"
+            _="on click
+                 for box in <input.count/> in closest <fieldset/>
+                   set box.value to '0'
+                 end
+                 send tally to closest <fieldset/>">Clear counts</button>
+  </div>
   <div class="unit-grid">
     {{range .ShipOrder}}
-      {{template "unit-input" (unitInput $.Prefix . (index $.Profiles .))}}
+      {{template "unit-input" (unitInput $.Prefix . "ship" (index $.Profiles .))}}
     {{end}}
   </div>
 
-  <h2>Ground forces and PDS <span class="tag">PoK</span></h2>
+  <div class="section-head">
+    <h3>Ground forces and PDS</h3>
+    <span class="rule"></span>
+    <span class="tag">PoK</span>
+  </div>
   <div class="unit-grid">
     {{range .GroundOrder}}
-      {{template "unit-input" (unitInput $.Prefix . (index $.Profiles .))}}
+      {{template "unit-input" (unitInput $.Prefix . "ground" (index $.Profiles .))}}
     {{end}}
   </div>
   <p class="field-help">PDS units fire Space Cannon Offense. Defending PDS units also fire Space Cannon Defense during invasion.</p>
 
-  <h2>Technology</h2>
+  <div class="section-head">
+    <h3>Technology</h3>
+    <span class="rule"></span>
+  </div>
   <div class="effects">
     {{range .Technologies}}
       <label class="effect">
@@ -200,23 +263,29 @@
     {{end}}
   </div>
 
-  <h2>Retreat</h2>
+  <div class="section-head">
+    <h3>Retreat</h3>
+    <span class="rule"></span>
+  </div>
   <div class="retreat">
-    <label>
-      Announce retreat in
-      <select name="{{.Prefix}}_retreat_round">
+    <label class="field">
+      <span class="field-label">Announce retreat in</span>
+      <select class="control" name="{{.Prefix}}_retreat_round">
         <option value="0" selected>Never</option>
         {{range .RetreatRounds}}<option value="{{.}}">Round {{.}}</option>{{end}}
       </select>
     </label>
-    <label>
-      …or when ships drop to
-      <input type="number" name="{{.Prefix}}_retreat_ships" value="0" min="0" max="99">
+    <label class="field">
+      <span class="field-label">…or when ships drop to</span>
+      <input class="control" type="number" name="{{.Prefix}}_retreat_ships" value="0" min="0" max="99">
     </label>
   </div>
   <p class="field-help">A retreat is announced at the start of a round and carried out at that round&#39;s Retreat step. The defender announces first, which blocks the attacker from announcing one that round. Ships that withdraw count as survivors, not losses. A ship threshold of 0 disables that check.</p>
 
-  <h2>Effects in play</h2>
+  <div class="section-head">
+    <h3>Effects in play</h3>
+    <span class="rule"></span>
+  </div>
   <div class="effects">
     {{range .Categories}}
       {{$modifiers := index $.ModifierGroups .}}
@@ -235,50 +304,52 @@
   {{$default := unitCSV .CasualtyOrder}}
   <details class="advanced">
     <summary>Advanced · casualty priority</summary>
-    <p class="field-help">Units are destroyed from the top of this list down, and Sustain Damage is used from the bottom up. Reorder it to override which units this side loses first. Opposing effects that restrict casualties, such as Graviton Laser System or the L1Z1X [0.0.1], still take precedence.</p>
-    <input type="hidden" name="{{.Prefix}}_casualty_order" id="{{.Prefix}}-casualty-order" value="{{$default}}">
-    <ol class="casualty-list" id="{{.Prefix}}-casualty-list"
-        _="on reorder
-             set order to []
-             for item in <li.casualty-item/> in me
-               append (the @data-unit of item) to order
-             end
-             set #{{.Prefix}}-casualty-order.value to order.join(',')">
-      {{range .CasualtyOrder}}
-        {{$art := unitIcon .}}
-        <li class="casualty-item" data-unit="{{.}}">
-          {{if $art}}
-            <img class="unit-chip" src="{{$art}}" alt="">
-          {{else}}
-            <svg class="unit-chip" aria-hidden="true"><use href="#u-{{.}}"></use></svg>
-          {{end}}
-          <span>{{(index $.Profiles .).Name}}</span>
-          <button type="button" class="move" aria-label="Lose this unit earlier"
-                  _="on click
-                       set item to closest <li.casualty-item/>
-                       set earlier to item.previousElementSibling
-                       if earlier exists
-                         call item.parentElement.insertBefore(item, earlier)
-                         send reorder to #{{$.Prefix}}-casualty-list
-                       end">↑</button>
-          <button type="button" class="move" aria-label="Lose this unit later"
-                  _="on click
-                       set item to closest <li.casualty-item/>
-                       set later to item.nextElementSibling
-                       if later exists
-                         call item.parentElement.insertBefore(later, item)
-                         send reorder to #{{$.Prefix}}-casualty-list
-                       end">↓</button>
-        </li>
-      {{end}}
-    </ol>
-    <button type="button" class="reset"
-            _="on click
-                 set list to #{{.Prefix}}-casualty-list
-                 for unit in '{{$default}}'.split(',')
-                   call list.appendChild(list.querySelector('[data-unit=' + unit + ']'))
-                 end
-                 send reorder to list">Reset to default</button>
+    <div class="advanced-body">
+      <p class="field-help">Units are destroyed from the top of this list down, and Sustain Damage is used from the bottom up. Reorder it to override which units this side loses first. Opposing effects that restrict casualties, such as Graviton Laser System or the L1Z1X [0.0.1], still take precedence.</p>
+      <input type="hidden" name="{{.Prefix}}_casualty_order" id="{{.Prefix}}-casualty-order" value="{{$default}}">
+      <ol class="casualty-list" id="{{.Prefix}}-casualty-list"
+          _="on reorder
+               set order to []
+               for item in <li.casualty-item/> in me
+                 append (the @data-unit of item) to order
+               end
+               set #{{.Prefix}}-casualty-order.value to order.join(',')">
+        {{range .CasualtyOrder}}
+          {{$art := unitIcon .}}
+          <li class="casualty-item" data-unit="{{.}}">
+            {{if $art}}
+              <img class="unit-chip" src="{{$art}}" alt="">
+            {{else}}
+              <svg class="unit-chip" aria-hidden="true"><use href="#u-{{.}}"></use></svg>
+            {{end}}
+            <span>{{(index $.Profiles .).Name}}</span>
+            <button type="button" class="move" aria-label="Lose this unit earlier"
+                    _="on click
+                         set item to closest <li.casualty-item/>
+                         set earlier to item.previousElementSibling
+                         if earlier exists
+                           call item.parentElement.insertBefore(item, earlier)
+                           send reorder to #{{$.Prefix}}-casualty-list
+                         end">↑</button>
+            <button type="button" class="move" aria-label="Lose this unit later"
+                    _="on click
+                         set item to closest <li.casualty-item/>
+                         set later to item.nextElementSibling
+                         if later exists
+                           call item.parentElement.insertBefore(later, item)
+                           send reorder to #{{$.Prefix}}-casualty-list
+                         end">↓</button>
+          </li>
+        {{end}}
+      </ol>
+      <button type="button" class="ghost reset"
+              _="on click
+                   set list to #{{.Prefix}}-casualty-list
+                   for unit in '{{$default}}'.split(',')
+                     call list.appendChild(list.querySelector('[data-unit=' + unit + ']'))
+                   end
+                   send reorder to list">Reset to default</button>
+    </div>
   </details>
 </fieldset>
 {{end}}
@@ -295,27 +366,33 @@
     <span class="unit-text">
       {{if eq .Unit "flagship"}}
         <strong id="{{.Prefix}}-flagship-name">{{genericFlagship}}</strong>
-        <small id="{{.Prefix}}-flagship-stats">Combat 7+ ×2 · Sustain Damage</small>
+        <span class="stats" id="{{.Prefix}}-flagship-stats">Combat 7+ ×2 · Sustain Damage</span>
       {{else}}
-        <strong>{{.Profile.Name}} I</strong>
-        {{if .Profile.Combat}}<small>{{.Profile.CombatDice}}× combat {{.Profile.Combat}}+</small>{{end}}
-        {{if .Profile.AntiFighter}}<small>AFB {{.Profile.AntiFighter}}+ ×{{.Profile.AntiFighterDice}}</small>{{end}}
-        {{if .Profile.SpaceCannon}}<small>Space Cannon {{.Profile.SpaceCannon}}+</small>{{end}}
-        {{if .Profile.Bombardment}}<small>Bombardment {{.Profile.Bombardment}}+ ×{{.Profile.BombardmentDice}}</small>{{end}}
-        {{if .Profile.Sustain}}<small>Sustain Damage</small>{{end}}
+        <strong>{{.Profile.Name}} <span class="mk">I</span></strong>
+        <span class="stats">
+          {{if .Profile.Combat}}<span class="stat">{{.Profile.CombatDice}}× combat {{.Profile.Combat}}+</span>{{end}}
+          {{if .Profile.AntiFighter}}<span class="stat">AFB {{.Profile.AntiFighter}}+ ×{{.Profile.AntiFighterDice}}</span>{{end}}
+          {{if .Profile.SpaceCannon}}<span class="stat">Space Cannon {{.Profile.SpaceCannon}}+</span>{{end}}
+          {{if .Profile.Bombardment}}<span class="stat">Bombardment {{.Profile.Bombardment}}+ ×{{.Profile.BombardmentDice}}</span>{{end}}
+          {{if .Profile.Sustain}}<span class="stat sustain">Sustain Damage</span>{{end}}
+        </span>
       {{end}}
     </span>
-    <input type="number" name="{{.Prefix}}_{{.Unit}}" value="0" min="0" max="99">
+    <input class="control count" type="number" data-group="{{.Group}}"
+           name="{{.Prefix}}_{{.Unit}}" value="0" min="0" max="99"
+           aria-label="{{.Profile.Name}} count">
   </label>
   {{if .Profile.CanUpgrade}}
     <label class="upgrade">
       <input type="checkbox" name="{{.Prefix}}_upgrade_{{.Unit}}">
-      <span>
-        Upgrade to II
-        {{if .UpgradeProfile.Combat}}<small>Combat {{.UpgradeProfile.Combat}}+</small>{{end}}
-        {{if .UpgradeProfile.AntiFighter}}<small>AFB {{.UpgradeProfile.AntiFighter}}+ ×{{.UpgradeProfile.AntiFighterDice}}</small>{{end}}
-        {{if .UpgradeProfile.SpaceCannon}}<small>Space Cannon {{.UpgradeProfile.SpaceCannon}}+</small>{{end}}
-        {{if .UpgradeProfile.Sustain}}<small>Sustain Damage</small>{{end}}
+      <span class="upgrade-text">
+        <strong>Upgrade to II</strong>
+        <span class="stats">
+          {{if .UpgradeProfile.Combat}}<span class="stat">Combat {{.UpgradeProfile.Combat}}+</span>{{end}}
+          {{if .UpgradeProfile.AntiFighter}}<span class="stat">AFB {{.UpgradeProfile.AntiFighter}}+ ×{{.UpgradeProfile.AntiFighterDice}}</span>{{end}}
+          {{if .UpgradeProfile.SpaceCannon}}<span class="stat">Space Cannon {{.UpgradeProfile.SpaceCannon}}+</span>{{end}}
+          {{if .UpgradeProfile.Sustain}}<span class="stat sustain">Sustain Damage</span>{{end}}
+        </span>
       </span>
     </label>
   {{end}}

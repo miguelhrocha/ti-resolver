@@ -1,27 +1,45 @@
 {{define "result.html"}}
-<article class="result">
+<article class="result panel">
   <header class="result-header">
     <p class="eyebrow">Activation resolved</p>
-    <h2>Space: <span class="winner">{{.Result.SpaceWinner}}</span></h2>
-    {{if .Result.PlanetWinner}}
-      <h2>Planet: <span class="winner">{{.Result.PlanetWinner}}</span></h2>
-    {{end}}
-    <p>{{len .Result.Phases}} timing windows resolved.</p>
+    <div class="verdicts">
+      <div class="verdict">
+        <span class="verdict-label">Space</span>
+        <strong class="winner">{{.Result.SpaceWinner}}</strong>
+      </div>
+      {{if .Result.PlanetWinner}}
+        <div class="verdict">
+          <span class="verdict-label">Planet</span>
+          <strong class="winner">{{.Result.PlanetWinner}}</strong>
+        </div>
+      {{end}}
+      <div class="verdict">
+        <span class="verdict-label">Timing windows</span>
+        <strong>{{len .Result.Phases}}</strong>
+      </div>
+    </div>
     {{if .Result.Retreated}}<p class="retreat-note">{{.Result.Retreated}} retreated. Its withdrawn ships left the system intact.</p>{{end}}
   </header>
 
+  <div class="section-head">
+    <h3>Survivors</h3>
+    <span class="rule"></span>
+  </div>
   <div class="survivors">
-    <section>
-      <h3>Attacker survivors</h3>
+    <section data-side="attacker">
+      <h4>Attacker</h4>
       {{template "unit-list" (unitList .Result.AttackerUnits .Result.AttackerNames)}}
     </section>
-    <section>
-      <h3>Defender survivors</h3>
+    <section data-side="defender">
+      <h4>Defender</h4>
       {{template "unit-list" (unitList .Result.DefenderUnits .Result.DefenderNames)}}
     </section>
   </div>
 
-  <h3 class="losses-heading">Destroyed units</h3>
+  <div class="section-head">
+    <h3 class="losses-heading">Destroyed units</h3>
+    <span class="rule"></span>
+  </div>
   <p class="field-help">Everything removed from the board across the whole activation, for effects that capture, salvage, or score destroyed units.</p>
   <div class="survivors losses">
     <section>
@@ -34,18 +52,35 @@
     </section>
   </div>
 
-  <div class="phase-list">
-    {{range .Result.Phases}}
-      <details class="phase" open>
-        <summary>{{.Name}}</summary>
-        <p class="phase-description">{{.Description}}</p>
-        <div class="round-sides">
-          {{template "phase-side" (phaseSide "Attacker" .Attacker $.Result.AttackerNames)}}
-          {{template "phase-side" (phaseSide "Defender" .Defender $.Result.DefenderNames)}}
-        </div>
-      </details>
-    {{end}}
+  <div class="section-head">
+    <h3>Timing windows</h3>
+    <span class="rule"></span>
+    <button type="button" class="ghost"
+            _="on click
+                 for phase in <details.phase/> in closest <article/>
+                   set phase.open to false
+                 end">Collapse all</button>
+    <button type="button" class="ghost"
+            _="on click
+                 for phase in <details.phase/> in closest <article/>
+                   set phase.open to true
+                 end">Expand all</button>
   </div>
+
+  <ol class="phase-list">
+    {{range .Result.Phases}}
+      <li>
+        <details class="phase" open>
+          <summary>{{.Name}}</summary>
+          <p class="phase-description">{{.Description}}</p>
+          <div class="round-sides">
+            {{template "phase-side" (phaseSide "Attacker" .Attacker $.Result.AttackerNames)}}
+            {{template "phase-side" (phaseSide "Defender" .Defender $.Result.DefenderNames)}}
+          </div>
+        </details>
+      </li>
+    {{end}}
+  </ol>
 
   <details class="assumptions">
     <summary>Resolution assumptions</summary>
@@ -57,8 +92,8 @@
 {{end}}
 
 {{define "phase-side"}}
-<section>
-  <h4>{{.Label}}{{if .Side.Dice}} · {{.Side.Hits}} hits{{end}}</h4>
+<section data-side="{{lower .Label}}">
+  <h4>{{.Label}}{{if .Side.Dice}} <span class="hits">{{.Side.Hits}} hits</span>{{end}}</h4>
   {{if .Side.Dice}}{{template "dice" (diceList .Side.Dice .Names)}}{{end}}
   {{if hasDamage .Side.Damage}}{{template "damage" (damageList .Side.Damage .Names)}}{{end}}
   <div class="remaining">{{template "unit-list" (unitList .Side.Remaining .Names)}}</div>

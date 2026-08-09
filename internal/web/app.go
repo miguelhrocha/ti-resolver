@@ -31,6 +31,8 @@ type pageData struct {
 type forceData struct {
 	Prefix         string
 	Label          string
+	Role           string
+	Blurb          string
 	ShipOrder      []combat.UnitType
 	GroundOrder    []combat.UnitType
 	Profiles       map[combat.UnitType]combat.UnitProfile
@@ -53,6 +55,7 @@ type resultData struct {
 type unitInputData struct {
 	Prefix         string
 	Unit           combat.UnitType
+	Group          string
 	Profile        combat.UnitProfile
 	UpgradeProfile combat.UnitProfile
 }
@@ -88,9 +91,9 @@ func New(templatesFS, staticFS, iconsFS fs.FS) (*App, error) {
 		"unitIcon":        func(unit combat.UnitType) string { return iconIndex["units/"+string(unit)] },
 		"genericFlagship": func() string { return genericFlagship },
 		"lower":           strings.ToLower,
-		"unitInput": func(prefix string, unit combat.UnitType, profile combat.UnitProfile) unitInputData {
+		"unitInput": func(prefix string, unit combat.UnitType, group string, profile combat.UnitProfile) unitInputData {
 			return unitInputData{
-				Prefix: prefix, Unit: unit, Profile: profile,
+				Prefix: prefix, Unit: unit, Group: group, Profile: profile,
 				UpgradeProfile: combat.UpgradedProfiles[unit],
 			}
 		},
@@ -179,9 +182,13 @@ func (a *App) index(w http.ResponseWriter, _ *http.Request) {
 	attacker := base
 	attacker.Prefix = "attacker"
 	attacker.Label = "Attacker"
+	attacker.Role = "Active player"
+	attacker.Blurb = "Moves in, shoots first in Space Cannon Offense, and commits ground forces."
 	defender := base
 	defender.Prefix = "defender"
 	defender.Label = "Defender"
+	defender.Role = "Holds the system"
+	defender.Blurb = "Fires Space Cannon Defense and announces retreats before the attacker."
 
 	if err := a.templates.ExecuteTemplate(w, "index.html", pageData{
 		Sides: []forceData{attacker, defender},

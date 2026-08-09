@@ -15,6 +15,18 @@ Open <http://localhost:8080>. Set `PORT` to use another port.
 | `PORT` | Listening port. Defaults to `8080`. |
 | `TI_ICON_DIR` | Optional directory of your own faction and unit artwork. See [Artwork](#artwork). |
 
+## Interface
+
+Both sides sit side by side and are colour-coded throughout: the attacker is gold, the defender is cyan, and the same colours carry into the survivor, loss, and per-phase panels of the result log.
+
+- A live **ship and ground tally** in each fleet header counts what you have entered, and rows with units in them light up, so a fleet is readable at a glance.
+- **Clear counts** zeroes one side without touching the other.
+- The **faction picker** is a searchable combobox that matches on faction name, flagship name, and expansion, and loads the chosen faction's flagship profile automatically.
+- The **Resolve activation** button sticks to the bottom of the viewport, so a long form never hides it.
+- The result log numbers every timing window and can be collapsed or expanded in one click.
+
+Everything is server-rendered. HTMX posts the form and swaps in the result; hyperscript drives the combobox, the tallies, and the casualty reorder list. There is no build step and no JavaScript bundle.
+
 ## Rules coverage
 
 ### Units

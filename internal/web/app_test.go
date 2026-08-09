@@ -235,6 +235,42 @@ func TestIndexRendersRetreatAndCasualtyControls(t *testing.T) {
 	}
 }
 
+// The layout depends on shared control classes and on every count input declaring
+// which tally it belongs to, so both are pinned here.
+func TestIndexUsesSharedControlsAndGroupedCounts(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`class="control" name="attacker_name"`,
+		`class="control combo-trigger"`,
+		`<select class="control" name="attacker_retreat_round">`,
+		`<input class="control" type="number" name="attacker_retreat_ships"`,
+		`data-group="ship"`,
+		`data-group="ground"`,
+		`id="attacker-tally-ships"`,
+		`id="defender-tally-ground"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index page is missing %q", want)
+		}
+	}
+
+	for _, unit := range []string{"fighter", "destroyer", "cruiser", "carrier", "dreadnought", "flagship", "war_sun"} {
+		want := `data-group="ship"` + "\n" + `           name="attacker_` + unit + `"`
+		if !strings.Contains(body, want) {
+			t.Errorf("%s is not grouped as a ship", unit)
+		}
+	}
+	for _, unit := range []string{"infantry", "mech", "pds"} {
+		want := `data-group="ground"` + "\n" + `           name="attacker_` + unit + `"`
+		if !strings.Contains(body, want) {
+			t.Errorf("%s is not grouped as a ground force", unit)
+		}
+	}
+}
+
 func TestResolveHonoursTheCasualtyOverride(t *testing.T) {
 	base := url.Values{
 		"attacker_name":    {"Attacker"},

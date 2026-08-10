@@ -934,3 +934,155 @@ func TestUniqueUnitsDescribeTheRealProfiles(t *testing.T) {
 		}
 	}
 }
+
+// scriptedRoller returns the values it was given, in order, so a test can prove exactly
+// which die each ship received rather than inferring it from a random stream.
+type scriptedRoller struct {
+	values []int
+	next   int
+}
+
+func (r *scriptedRoller) Intn(n int) int {
+	if r.next >= len(r.values) {
+		return 0
+	}
+	value := r.values[r.next]
+	r.next++
+	return value - 1
+}
+
+// Every ship rolls its own die. Three cruisers must consume three separate values from
+// the roller and keep them apart, never sharing one roll or collapsing to a best result.
+func TestEachShipRollsItsOwnDie(t *testing.T) {
+	rng := &scriptedRoller{values: []int{2, 9, 4}}
+	side := newSideState(Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 3}})
+	opponent := newSideState(Force{Name: "Defender", Units: map[UnitType]int{Carrier: 4}})
+
+	dice, hits := rollAbility(side, opponent, combatAbility, 1, rng)
+
+	if len(dice) != 3 {
+		t.Fatalf("%d dice for 3 cruisers, want 3", len(dice))
+	}
+	if rng.next != 3 {
+		t.Fatalf("%d rolls drawn for 3 cruisers, want 3", rng.next)
+	}
+	for i, want := range []int{2, 9, 4} {
+		if dice[i].Value != want {
+			t.Errorf("cruiser %d rolled %d, want %d", i+1, dice[i].Value, want)
+		}
+		if dice[i].Ship != i+1 {
+			t.Errorf("die %d belongs to ship %d, want ship %d", i, dice[i].Ship, i+1)
+		}
+	}
+	// Only the 9 clears a cruiser's 7, so the best roll was not shared with the others.
+	if hits != 1 {
+		t.Fatalf("%d hits, want 1: one good roll was applied to every ship", hits)
+	}
+}
+
+// A unit that rolls several dice keeps them all under the same ship, so a War Sun's
+// volley is not mistaken for three separate War Suns.
+func TestMultiDiceUnitsKeepTheirDiceTogether(t *testing.T) {
+	rng := &scriptedRoller{values: []int{5, 6, 7, 8, 9, 10}}
+	side := newSideState(Force{Name: "Attacker", Units: map[UnitType]int{WarSun: 2}})
+	opponent := newSideState(Force{Name: "Defender", Units: map[UnitType]int{Carrier: 6}})
+
+	dice, _ := rollAbility(side, opponent, combatAbility, 1, rng)
+
+	if len(dice) != 6 {
+		t.Fatalf("%d dice for 2 war suns at 3 dice each, want 6", len(dice))
+	}
+	for i, die := range dice {
+		if want := i/3 + 1; die.Ship != want {
+			t.Errorf("die %d (value %d) belongs to ship %d, want ship %d", i, die.Value, die.Ship, want)
+		}
+	}
+}
+
+// Ground forces are rolled per unit too, so the invasion log can name which infantry
+// rolled which number.
+func TestGroundForcesAreNumberedPerUnit(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 2, Infantry: 3}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 2}},
+		Invade:   true,
+	}
+
+	result, err := Resolve(battle, rand.New(rand.NewSource(7)))
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+
+	dice := phaseNamed(t, result, "Ground combat").Attacker.Dice
+	if len(dice) != 3 {
+		t.Fatalf("%d dice for 3 infantry, want 3", len(dice))
+	}
+	for i, die := range dice {
+		if die.Ship != i+1 {
+			t.Errorf("die %d belongs to unit %d, want unit %d", i, die.Ship, i+1)
+		}
+	}
+}
+
+// The extra Plasma Scoring die is granted by the technology, not rolled by a unit, so it
+// must not be attributed to a ship that never rolled it.
+func TestThePlasmaScoringDieBelongsToNoShip(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 1}},
+		Defender: Force{
+			Name: "Defender", Units: map[UnitType]int{PDS: 2, Infantry: 1},
+			Technologies: []string{"plasma-scoring"},
+		},
+	}
+
+	result, err := Resolve(battle, rand.New(rand.NewSource(3)))
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+
+	dice := phaseNamed(t, result, "Space Cannon Offense").Defender.Dice
+	if len(dice) != 3 {
+		t.Fatalf("%d dice for 2 PDS plus plasma scoring, want 3", len(dice))
+	}
+	for i, die := range dice[:2] {
+		if die.Ship != i+1 || die.Bonus {
+			t.Errorf("PDS die %d = ship %d bonus %v, want ship %d and not a bonus", i, die.Ship, die.Bonus, i+1)
+		}
+	}
+	if !dice[2].Bonus || dice[2].Ship != 0 {
+		t.Errorf("plasma scoring die = ship %d bonus %v, want ship 0 and a bonus", dice[2].Ship, dice[2].Bonus)
+	}
+}
+
+// Numbering ships must not disturb the order dice are drawn from the generator, or every
+// previously shared seed would replay a different battle.
+func TestShipNumberingDoesNotDisturbTheDiceStream(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{WarSun: 2, Cruiser: 3, Fighter: 4}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Dreadnought: 3, Fighter: 5}},
+	}
+
+	values := func() []int {
+		result, err := Resolve(battle, rand.New(rand.NewSource(99)))
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+		var all []int
+		for _, phase := range result.Phases {
+			for _, die := range append(phase.Attacker.Dice, phase.Defender.Dice...) {
+				all = append(all, die.Value)
+			}
+		}
+		return all
+	}
+
+	first, second := values(), values()
+	if len(first) == 0 {
+		t.Fatal("no dice were rolled")
+	}
+	for i := range first {
+		if first[i] != second[i] {
+			t.Fatalf("die %d differs between runs of the same seed: %d then %d", i, first[i], second[i])
+		}
+	}
+}

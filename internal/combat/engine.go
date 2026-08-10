@@ -373,7 +373,7 @@ func ambush(side sideState, rng roller) ([]Die, int) {
 			target := max(1, profile.Combat-rollBonus(side, unit, 1))
 			value := rng.Intn(10) + 1
 			hit := value >= target
-			dice = append(dice, Die{Unit: unit, Value: value, Target: target, Hit: hit})
+			dice = append(dice, Die{Unit: unit, Ship: i + 1, Value: value, Target: target, Hit: hit})
 			if hit {
 				hits++
 			}
@@ -538,21 +538,23 @@ func rollAbility(side, opponent sideState, kind ability, round int, rng roller) 
 		if best == 0 || target < best {
 			best = target
 		}
-		for range side.units[unit] * dicePerUnit {
-			value := rng.Intn(10) + 1
-			hit := value >= target
-			dice = append(dice, Die{Unit: unit, Value: value, Target: target, Hit: hit})
-			if hit {
-				hits++
+		for ship := 1; ship <= side.units[unit]; ship++ {
+			for range dicePerUnit {
+				value := rng.Intn(10) + 1
+				hit := value >= target
+				dice = append(dice, Die{Unit: unit, Ship: ship, Value: value, Target: target, Hit: hit})
+				if hit {
+					hits++
+				}
+				hits += hylarimBonusHits(side, unit, kind, value)
 			}
-			hits += hylarimBonusHits(side, unit, kind, value)
 		}
 	}
 
 	if best > 0 && hasTech(side.force, "plasma-scoring") && (kind == spaceCannonAbility || kind == bombardmentAbility) {
 		value := rng.Intn(10) + 1
 		hit := value >= best
-		dice = append(dice, Die{Unit: PDS, Value: value, Target: best, Hit: hit})
+		dice = append(dice, Die{Unit: PDS, Value: value, Target: best, Hit: hit, Bonus: true})
 		if hit {
 			hits++
 		}
@@ -572,13 +574,15 @@ func rollGroundCombat(side sideState, round int, rng roller) ([]Die, int) {
 		if unit == Mech && isFaction(side.force, "naaz-rokha-alliance") && hasFlagship(side.force, side.units) {
 			dicePerUnit++
 		}
-		for range side.units[unit] * dicePerUnit {
-			target := max(1, profile.Combat-rollBonus(side, unit, round))
-			value := rng.Intn(10) + 1
-			hit := value >= target
-			dice = append(dice, Die{Unit: unit, Value: value, Target: target, Hit: hit})
-			if hit {
-				hits++
+		for ship := 1; ship <= side.units[unit]; ship++ {
+			for range dicePerUnit {
+				target := max(1, profile.Combat-rollBonus(side, unit, round))
+				value := rng.Intn(10) + 1
+				hit := value >= target
+				dice = append(dice, Die{Unit: unit, Ship: ship, Value: value, Target: target, Hit: hit})
+				if hit {
+					hits++
+				}
 			}
 		}
 	}

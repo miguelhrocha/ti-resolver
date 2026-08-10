@@ -58,6 +58,9 @@ type resultData struct {
 	// still has to adjudicate by hand are stated next to the outcome they affect
 	// rather than cluttering the form before anything has been rolled.
 	Factions []factionNoteData
+	// Sides maps a role to the faction playing it, so the battle log can say who the
+	// attacker actually was instead of leaving both columns anonymous.
+	Sides map[string]string
 }
 
 type factionNoteData struct {
@@ -94,9 +97,10 @@ type unitInputData struct {
 }
 
 type phaseSideData struct {
-	Label string
-	Side  combat.PhaseSide
-	Names map[combat.UnitType]string
+	Label   string
+	Faction string
+	Side    combat.PhaseSide
+	Names   map[combat.UnitType]string
 }
 
 // verdictData renders one outcome card. Decisive marks an outcome an actual player won,
@@ -106,6 +110,7 @@ type phaseSideData struct {
 type verdictData struct {
 	Label    string
 	Name     string
+	Faction  string
 	Arena    string
 	Claim    string
 	Decisive bool
@@ -117,8 +122,20 @@ type unitListData struct {
 }
 
 type diceData struct {
+	Groups []diceGroupData
+	Names  map[combat.UnitType]string
+}
+
+// diceGroupData collects the dice one unit rolled. A unit that rolls more than one die
+// per round keeps them together, so a War Sun's three dice read as one ship's volley
+// rather than as three ships.
+type diceGroupData struct {
+	Unit  combat.UnitType
+	Name  string
+	Ship  int
+	Label string
 	Dice  []combat.Die
-	Names map[combat.UnitType]string
+	Hits  int
 }
 
 type damageData struct {
@@ -168,14 +185,14 @@ func New(templatesFS, staticFS, iconsFS fs.FS) (*App, error) {
 			}
 			return data
 		},
-		"phaseSide": func(label string, side combat.PhaseSide, names map[combat.UnitType]string) phaseSideData {
-			return phaseSideData{Label: label, Side: side, Names: names}
+		"phaseSide": func(label, faction string, side combat.PhaseSide, names map[combat.UnitType]string) phaseSideData {
+			return phaseSideData{Label: label, Faction: faction, Side: side, Names: names}
 		},
 		"unitList": func(units map[combat.UnitType]int, names map[combat.UnitType]string) unitListData {
 			return unitListData{Units: units, Names: names}
 		},
 		"diceList": func(dice []combat.Die, names map[combat.UnitType]string) diceData {
-			return diceData{Dice: dice, Names: names}
+			return diceData{Groups: diceGroups(dice, names), Names: names}
 		},
 		"damageList": func(damage combat.Damage, names map[combat.UnitType]string) damageData {
 			return damageData{Damage: damage, Names: names}
@@ -418,24 +435,60 @@ func (a *App) resolve(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.templates.ExecuteTemplate(w, "result.html", resultData{
 		Result: result, Profiles: combat.BaseProfiles, Seed: seed,
-		Verdicts: verdicts(result),
+		Verdicts: verdicts(result, factionsByRole(battle)),
 		Factions: factionNotes(battle),
+		Sides:    factionsByRole(battle),
 	}); err != nil {
 		http.Error(w, "render result", http.StatusInternalServerError)
 	}
 }
 
+// diceGroups splits a roll into one group per ship, so a result reads "Cruiser 2 rolled
+// a 9" rather than as an anonymous row of numbers. The engine emits dice in unit order
+// and, within a unit, in ship order, so a single pass over the slice is enough: a group
+// ends as soon as the unit or the ship index changes.
+func diceGroups(dice []combat.Die, names map[combat.UnitType]string) []diceGroupData {
+	var groups []diceGroupData
+	for _, die := range dice {
+		name := names[die.Unit]
+		if name == "" {
+			name = combat.BaseProfiles[die.Unit].Name
+		}
+		if last := len(groups) - 1; last >= 0 &&
+			groups[last].Unit == die.Unit && groups[last].Ship == die.Ship && !die.Bonus {
+			groups[last].Dice = append(groups[last].Dice, die)
+			if die.Hit {
+				groups[last].Hits++
+			}
+			continue
+		}
+		group := diceGroupData{Unit: die.Unit, Name: name, Ship: die.Ship, Dice: []combat.Die{die}}
+		// A bonus die belongs to the roll, not to any one ship, so it is named for the
+		// effect that granted it instead of being blamed on a unit that did not roll it.
+		if die.Bonus {
+			group.Label = "Plasma Scoring"
+		} else {
+			group.Label = fmt.Sprintf("%s %d", name, die.Ship)
+		}
+		if die.Hit {
+			group.Hits = 1
+		}
+		groups = append(groups, group)
+	}
+	return groups
+}
+
 // verdicts lists the outcome cards. Winning the space combat and then taking the planet
 // is one story, not two, so when the same side wins both they are merged: repeating the
 // name in a second identical card says nothing the first did not.
-func verdicts(result combat.Result) []verdictData {
-	space := newVerdict("Space", result.SpaceWinner, "space", "Holds the space area")
+func verdicts(result combat.Result, factions map[string]string) []verdictData {
+	space := newVerdict("Space", result.SpaceWinner, "space", "Holds the space area", factions)
 	if result.PlanetWinner == "" {
 		return []verdictData{space}
 	}
-	planet := newVerdict("Planet", result.PlanetWinner, "planet", "Holds the planet")
+	planet := newVerdict("Planet", result.PlanetWinner, "planet", "Holds the planet", factions)
 	if space.Decisive && planet.Decisive && space.Name == planet.Name {
-		return []verdictData{newVerdict("Space and planet", space.Name, "system", "Holds the whole system")}
+		return []verdictData{newVerdict("Space and planet", space.Name, "system", "Holds the whole system", factions)}
 	}
 	return []verdictData{space, planet}
 }
@@ -443,17 +496,30 @@ func verdicts(result combat.Result) []verdictData {
 // newVerdict decides whether an outcome is worth celebrating. A draw or an unclaimed
 // planet is still an outcome, but nobody won it, so it gets no swords and no claim:
 // there is nothing for it to hold.
-func newVerdict(label, name, arena, claim string) verdictData {
+func newVerdict(label, name, arena, claim string, factions map[string]string) verdictData {
 	verdict := verdictData{
 		Label:    label,
 		Name:     name,
 		Arena:    arena,
+		Faction:  factions[name],
 		Decisive: name != "" && name != "Draw" && name != "No one",
 	}
 	if verdict.Decisive {
 		verdict.Claim = claim
 	}
 	return verdict
+}
+
+// factionsByRole maps each side's role to the faction playing it. The engine reports a
+// winner by role, but "Attacker" alone does not say who that was at the table.
+func factionsByRole(battle combat.Battle) map[string]string {
+	names := map[string]string{}
+	for _, force := range []combat.Force{battle.Attacker, battle.Defender} {
+		if faction, ok := combat.Factions[force.Faction]; ok {
+			names[force.Name] = faction.Name
+		}
+	}
+	return names
 }
 
 // factionNotes summarises each side's faction for the result. A side with no faction, no

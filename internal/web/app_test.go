@@ -771,7 +771,7 @@ func TestVerdictsMergeOnlyWhenOneSideWinsEverything(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got := verdicts(test.result)
+			got := verdicts(test.result, nil)
 			if !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("verdicts = %+v, want %+v", got, test.want)
 			}
@@ -889,5 +889,137 @@ func TestStrandedGroundForcesAreExplainedInTheLog(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("battle log is missing %q", want)
 		}
+	}
+}
+
+// A row of loose numbers does not say who rolled what. Every die must sit in a group
+// named for the ship that rolled it.
+func TestEveryDieNamesTheShipThatRolledIt(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_cruiser":     {"3"},
+		"defender_dreadnought": {"2"},
+		"seed":                 {"12345"},
+	}.Encode())
+
+	for _, want := range []string{"Cruiser 1", "Cruiser 2", "Cruiser 3", "Dreadnought 1", "Dreadnought 2"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the battle log never names %q", want)
+		}
+	}
+	groups := strings.Count(body, `class="dice-who"`)
+	dice := strings.Count(body, `class="die `)
+	if groups == 0 || dice == 0 {
+		t.Fatalf("%d dice in %d groups, want both", dice, groups)
+	}
+	if groups > dice {
+		t.Errorf("%d groups for %d dice: a group has no dice", groups, dice)
+	}
+}
+
+// Grouping must not drop or duplicate a die, and a unit rolling several dice keeps them
+// in one group rather than pretending to be several ships.
+func TestDiceGroupsCoverEveryDieExactlyOnce(t *testing.T) {
+	dice := []combat.Die{
+		{Unit: combat.WarSun, Ship: 1, Value: 4, Target: 3, Hit: true},
+		{Unit: combat.WarSun, Ship: 1, Value: 2, Target: 3},
+		{Unit: combat.WarSun, Ship: 2, Value: 9, Target: 3, Hit: true},
+		{Unit: combat.Cruiser, Ship: 1, Value: 7, Target: 7, Hit: true},
+		{Unit: combat.PDS, Value: 8, Target: 5, Hit: true, Bonus: true},
+	}
+
+	groups := diceGroups(dice, map[combat.UnitType]string{combat.WarSun: "Prototype War Sun"})
+
+	var seen int
+	for _, group := range groups {
+		seen += len(group.Dice)
+	}
+	if seen != len(dice) {
+		t.Fatalf("groups hold %d dice, want %d", seen, len(dice))
+	}
+	want := []struct {
+		label string
+		dice  int
+		hits  int
+	}{
+		{"Prototype War Sun 1", 2, 1},
+		{"Prototype War Sun 2", 1, 1},
+		{"Cruiser 1", 1, 1},
+		{"Plasma Scoring", 1, 1},
+	}
+	if len(groups) != len(want) {
+		t.Fatalf("%d groups, want %d: %+v", len(groups), len(want), groups)
+	}
+	for i, expected := range want {
+		if groups[i].Label != expected.label || len(groups[i].Dice) != expected.dice || groups[i].Hits != expected.hits {
+			t.Errorf("group %d = %q with %d dice and %d hits, want %q with %d and %d",
+				i, groups[i].Label, len(groups[i].Dice), groups[i].Hits, expected.label, expected.dice, expected.hits)
+		}
+	}
+}
+
+// The group takes the faction's name for the unit, so a Sardakk cruiser is not logged
+// under the standard name it never used.
+func TestDiceGroupsUseTheFactionUnitName(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_faction":     {"sardakk-norr"},
+		"attacker_dreadnought": {"2"},
+		"defender_cruiser":     {"2"},
+		"seed":                 {"555"},
+	}.Encode())
+
+	if !strings.Contains(body, "Exotrireme 1") {
+		t.Error("a faction dreadnought was logged under the standard name")
+	}
+}
+
+// "Attacker" alone does not say who was playing. The faction has to appear beside the
+// role wherever a side is named.
+func TestTheFactionIsNamedBesideItsRole(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_faction": {"federation-of-sol"},
+		"attacker_war_sun": {"3"},
+		"defender_faction": {"emirates-of-hacan"},
+		"defender_fighter": {"1"},
+	}.Encode())
+
+	if count := strings.Count(body, `class="phase-side-faction"`); count < 4 {
+		t.Errorf("%d faction labels, want one per side in the verdict, survivors, losses and log", count)
+	}
+	for _, want := range []string{"Federation of Sol", "Emirates of Hacan"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the result never names %q", want)
+		}
+	}
+	if !strings.Contains(body, `class="winner-faction"`) {
+		t.Error("the verdict does not name the winning faction")
+	}
+}
+
+// A side with no faction has nothing to add, so the role stands alone rather than
+// rendering an empty label.
+func TestASideWithoutAFactionIsNotLabelled(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_war_sun": {"3"},
+		"defender_fighter": {"1"},
+	}.Encode())
+
+	if strings.Contains(body, `class="phase-side-faction"`) || strings.Contains(body, `class="winner-faction"`) {
+		t.Error("a factionless battle rendered an empty faction label")
+	}
+}
+
+// "1 hits" reads as a bug in a log people scan for exactly that number.
+func TestASingleHitIsReportedInTheSingular(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_cruiser": {"1"},
+		"defender_carrier": {"4"},
+		"seed":             {"4242"},
+	}.Encode())
+
+	if !strings.Contains(body, ">1 hit<") {
+		t.Fatal("this battle no longer produces a single-hit round, so it proves nothing")
+	}
+	if strings.Contains(body, ">1 hits<") {
+		t.Error("a single hit was reported as \"1 hits\"")
 	}
 }

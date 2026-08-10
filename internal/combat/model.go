@@ -206,11 +206,17 @@ func (b Battle) DefenderHoldsPlanet() bool {
 	return b.Invade || b.PlanetaryShield || b.Defender.Units[PDS] > 0
 }
 
+// Die is one roll by one unit. Ship is the 1-based index of the unit that rolled it, so
+// a fleet's dice can be traced back to the individual ship rather than to the type: three
+// cruisers roll three separate dice, and this says which cruiser rolled which. Ship is 0
+// for a die no single unit owns, such as the extra Plasma Scoring die.
 type Die struct {
 	Unit   UnitType
+	Ship   int
 	Value  int
 	Target int
 	Hit    bool
+	Bonus  bool
 }
 
 type Damage struct {

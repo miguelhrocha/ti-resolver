@@ -25,6 +25,8 @@ Both sides sit side by side and are colour-coded throughout: the attacker is gol
 - The **faction picker** is a searchable combobox that matches on faction name, flagship name, and expansion, and loads the chosen faction's flagship profile automatically.
 - The **Resolve activation** button sticks to the bottom of the viewport, so a long form never hides it.
 - The result log numbers every timing window and can be collapsed or expanded in one click.
+- Every roll in the log is **attributed to the ship that made it**: dice appear in rows labelled `Cruiser 1`, `Cruiser 2`, `War Sun 1`, and a unit that rolls several dice keeps them together in one row. A row that scored is marked, so you can see which ship produced which hit rather than reading an anonymous row of numbers. Faction unit names are used, so a Sardakk N'orr dreadnought is logged as `Exotrireme 1`. An extra die granted by an effect rather than rolled by a unit — Plasma Scoring's, for instance — is labelled for the effect instead of being blamed on a ship.
+- Wherever a side is named — the victory card, the survivors, the destroyed units and every round of the log — the **faction is named beside the role**, in that side's colour, so "Attacker" is never anonymous. Sides left without a faction just show the role.
 - A side that actually **won** gets a gold, sword-flanked victory card naming what it holds — the space area, the planet, or the whole system. Each card is keyed to its battlefield with its own glyph and colour, so a split result (one side holds space, the other holds the planet) is readable at a glance. Winning both is reported as a single **Space and planet** card rather than the same name twice; the two split apart again only when the outcomes differ. A draw or an unclaimed planet is reported plainly, because nobody won it.
 - The layout adapts from a phone to a desktop: the two fleets sit side by side when there
   is room and stack when there is not, and every control stays large enough to tap.
@@ -156,6 +158,8 @@ Restrictions imposed by your opponent still outrank your own preference. Gravito
 ## Automatic-resolution assumptions
 
 The resolver uses every eligible unit ability, commits every configured attacking ground force, retreats only when you plan one, sustains damage before destroying units, and assigns casualties from the lowest-value eligible unit upward unless you override the priority.
+
+Every unit rolls its own dice, independently: three cruisers draw three separate rolls, and a unit with more than one combat die rolls each of them separately too. No result is ever shared between units, and the best roll is never applied to more than the unit that made it. The log shows this per ship so you can check it.
 
 Remaining faction abilities, leaders, relics, per-ship capacity limits, pre-combat action-card decisions, and round-by-round interactive casualty picks still require dedicated rule hooks. The engine exposes each timing window separately so those effects can be added without coupling them to the HTTP layer.
 

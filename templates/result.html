@@ -27,11 +27,11 @@
   </div>
   <div class="survivors">
     <section data-side="attacker">
-      <h4>Attacker</h4>
+      <h4><span class="phase-side-name">Attacker{{with index .Sides "Attacker"}} <span class="phase-side-faction">{{.}}</span>{{end}}</span></h4>
       {{template "unit-list" (unitList .Result.AttackerUnits .Result.AttackerNames)}}
     </section>
     <section data-side="defender">
-      <h4>Defender</h4>
+      <h4><span class="phase-side-name">Defender{{with index .Sides "Defender"}} <span class="phase-side-faction">{{.}}</span>{{end}}</span></h4>
       {{template "unit-list" (unitList .Result.DefenderUnits .Result.DefenderNames)}}
     </section>
   </div>
@@ -43,11 +43,11 @@
   <p class="field-help">Everything removed from the board across the whole activation, for effects that capture, salvage, or score destroyed units.</p>
   <div class="survivors losses">
     <section>
-      <h4>Attacker lost {{unitCount .Result.AttackerLosses}}</h4>
+      <h4><span class="phase-side-name">Attacker{{with index .Sides "Attacker"}} <span class="phase-side-faction">{{.}}</span>{{end}}</span> <span class="lost-count">lost {{unitCount .Result.AttackerLosses}}</span></h4>
       {{template "unit-list" (unitList .Result.AttackerLosses .Result.AttackerNames)}}
     </section>
     <section>
-      <h4>Defender lost {{unitCount .Result.DefenderLosses}}</h4>
+      <h4><span class="phase-side-name">Defender{{with index .Sides "Defender"}} <span class="phase-side-faction">{{.}}</span>{{end}}</span> <span class="lost-count">lost {{unitCount .Result.DefenderLosses}}</span></h4>
       {{template "unit-list" (unitList .Result.DefenderLosses .Result.DefenderNames)}}
     </section>
   </div>
@@ -98,8 +98,8 @@
           <summary>{{.Name}}</summary>
           <p class="phase-description">{{.Description}}</p>
           <div class="round-sides">
-            {{template "phase-side" (phaseSide "Attacker" .Attacker $.Result.AttackerNames)}}
-            {{template "phase-side" (phaseSide "Defender" .Defender $.Result.DefenderNames)}}
+            {{template "phase-side" (phaseSide "Attacker" (index $.Sides "Attacker") .Attacker $.Result.AttackerNames)}}
+            {{template "phase-side" (phaseSide "Defender" (index $.Sides "Defender") .Defender $.Result.DefenderNames)}}
           </div>
         </details>
       </li>
@@ -127,6 +127,7 @@
     <span class="winner-name">{{.Name}}</span>
     {{if .Decisive}}<span class="emoji swords" aria-hidden="true">⚔️</span>{{end}}
   </strong>
+  {{if .Faction}}<span class="winner-faction">{{.Faction}}</span>{{end}}
   {{if .Decisive}}
     <span class="victory-cry"><span class="emoji" aria-hidden="true">🏆</span> {{.Claim}}</span>
   {{end}}
@@ -135,7 +136,10 @@
 
 {{define "phase-side"}}
 <section data-side="{{lower .Label}}">
-  <h4>{{.Label}}{{if .Side.Dice}} <span class="hits">{{.Side.Hits}} hits</span>{{end}}</h4>
+  <h4>
+    <span class="phase-side-name">{{.Label}}{{if .Faction}} <span class="phase-side-faction">{{.Faction}}</span>{{end}}</span>
+    {{if .Side.Dice}}<span class="hits">{{.Side.Hits}} {{if eq .Side.Hits 1}}hit{{else}}hits{{end}}</span>{{end}}
+  </h4>
   {{if .Side.Dice}}{{template "dice" (diceList .Side.Dice .Names)}}{{end}}
   {{if hasDamage .Side.Damage}}{{template "damage" (damageList .Side.Damage .Names)}}{{end}}
   <div class="remaining">{{template "unit-list" (unitList .Side.Remaining .Names)}}</div>
@@ -143,10 +147,26 @@
 {{end}}
 
 {{define "dice"}}
-<div class="dice" aria-label="Dice results">
-  {{$names := .Names}}
-  {{range .Dice}}
-    <span class="die {{if .Hit}}hit{{end}}" title="{{nameOf $names .Unit}} needs {{.Target}}+">{{.Value}}</span>
+<div class="dice-groups">
+  {{range .Groups}}
+    <div class="dice-group{{if .Hits}} scored{{end}}">
+      <span class="dice-who">
+        {{$art := unitIcon .Unit}}
+        {{if $art}}
+          <img class="unit-chip" src="{{$art}}" alt="">
+        {{else}}
+          <svg class="unit-chip" aria-hidden="true"><use href="#u-{{.Unit}}"></use></svg>
+        {{end}}
+        <span class="dice-who-name">{{.Label}}</span>
+      </span>
+      <span class="dice" role="list">
+        {{range .Dice}}
+          <span class="die {{if .Hit}}hit{{end}}" role="listitem"
+                aria-label="rolled {{.Value}}, needs {{.Target}} or more{{if .Hit}}, hit{{end}}"
+                title="needs {{.Target}}+">{{.Value}}</span>
+        {{end}}
+      </span>
+    </div>
   {{end}}
 </div>
 {{end}}

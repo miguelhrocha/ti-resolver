@@ -961,6 +961,16 @@ button.primary:hover { filter: brightness(1.08); }
 
 .winner-name { min-width: 0; }
 
+/* The role wins the battle, but the faction is who won it at the table. */
+.winner-faction {
+  position: relative;
+  display: block;
+  margin-top: .1rem;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 700;
+}
+
 /* Emoji need their own font stack, or a platform without a colour font falls back to a
    flat outline glyph that reads as punctuation. */
 .emoji {
@@ -1068,7 +1078,26 @@ button.primary:hover { filter: brightness(1.08); }
   text-transform: uppercase;
 }
 
+.phase-side-name {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .1rem .4rem;
+  min-width: 0;
+}
+
+/* The faction takes the side's own accent colour, so "who was the attacker" is answered
+   in the same glance that tells you which column you are reading. */
+.phase-side-faction {
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: .06em;
+  opacity: .9;
+}
+
 .hits {
+  flex: none;
   border-radius: 999px;
   padding: .1rem .45rem;
   color: var(--gold);
@@ -1078,6 +1107,8 @@ button.primary:hover { filter: brightness(1.08); }
 }
 
 .losses > section { border-left-color: var(--danger); }
+
+.lost-count { flex: none; color: var(--muted); font-weight: 700; }
 
 .unit-list { margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: .82rem; }
 
@@ -1131,6 +1162,44 @@ button.primary:hover { filter: brightness(1.08); }
   border-top: 1px solid var(--line-soft);
   padding-top: .5rem;
   font-size: .76rem;
+}
+
+.dice-groups {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+}
+
+/* One row per ship. Naming the ship next to its dice is what turns a row of loose
+   numbers into a readable account of who rolled what. */
+.dice-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem .5rem;
+  border-left: 2px solid var(--line-soft);
+  padding: .1rem 0 .1rem .45rem;
+}
+
+.dice-group.scored { border-left-color: var(--gold); }
+
+.dice-who {
+  display: flex;
+  flex: 0 0 8.5rem;
+  align-items: center;
+  gap: .35rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: .74rem;
+}
+
+.dice-group.scored .dice-who { color: var(--text); }
+
+.dice-who-name {
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dice { display: flex; flex-wrap: wrap; gap: .3rem; }

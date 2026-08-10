@@ -108,6 +108,20 @@
                 {{end}}
               </summary>
               <p class="phase-description">{{.Description}}</p>
+              {{if .Phase.Effects}}
+                <section class="phase-tech">
+                  <h5 class="phase-tech-head">Technology in this window</h5>
+                  <ul class="phase-effects">
+                    {{range .Phase.Effects}}
+                      <li class="phase-effect">
+                        <span class="effect-owner">{{.Side}}</span>
+                        <strong class="effect-name">{{.Name}}</strong>
+                        <span class="effect-detail">{{.Detail}}</span>
+                      </li>
+                    {{end}}
+                  </ul>
+                </section>
+              {{end}}
               <div class="round-sides">
                 {{template "phase-side" (phaseSide "Attacker" (index $.Sides "Attacker") .Phase.Attacker $.Result.AttackerNames)}}
                 {{template "phase-side" (phaseSide "Defender" (index $.Sides "Defender") .Phase.Defender $.Result.DefenderNames)}}
@@ -162,7 +176,7 @@
 {{define "dice"}}
 <div class="dice-groups">
   {{range .Groups}}
-    <div class="dice-group{{if .Hits}} scored{{end}}">
+    <div class="dice-group{{if .Hits}} scored{{end}}{{if .Bonus}} from-tech{{end}}">
       <span class="dice-who">
         {{$art := unitIcon .Unit}}
         {{if $art}}
@@ -179,6 +193,7 @@
                 title="needs {{.Target}}+">{{.Value}}</span>
         {{end}}
       </span>
+      {{if .Bonus}}<span class="tech-die-tag">tech</span>{{end}}
     </div>
   {{end}}
 </div>

@@ -17,6 +17,13 @@
   --danger: #ff7790;
   --green: #6ee7a8;
 
+  /* Gold means attacker, cyan defender, green planet and red losses, so technology needs
+     a hue of its own: a card belongs to a side but is not that side, and colouring it
+     gold would make every effect read as the attacker's. */
+  --violet: #b8a6ff;
+  --violet-soft: rgb(184 166 255 / 30%);
+  --violet-wash: rgb(184 166 255 / 7%);
+
   /* Every side is colour-coded so the two columns never blur together. */
   --accent: var(--cyan);
   --accent-soft: rgb(110 231 242 / 14%);
@@ -1299,6 +1306,74 @@ button.primary:hover { filter: brightness(1.08); }
   line-height: 1.5;
 }
 
+/* Technologies that changed this window. A card is only listed once it has actually
+   altered the outcome, so these read as "this is why the result looks like that" rather
+   than as a restatement of what each side happens to own. */
+.phase-tech {
+  margin: .65rem .8rem 0;
+  border: 1px solid var(--violet-soft);
+  border-radius: var(--radius);
+  padding: .55rem .6rem .6rem;
+  background: var(--violet-wash);
+}
+
+.phase-tech-head {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin: 0 0 .45rem;
+  color: var(--violet);
+  font-size: .66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+}
+
+/* The rule fills whatever the label leaves, so the band reads as a titled section
+   rather than as one more line of prose in the phase. */
+.phase-tech-head::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--violet-soft);
+}
+
+.phase-effects {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phase-effect {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .3rem .45rem;
+  border-left: 2px solid var(--violet);
+  border-radius: .2rem;
+  padding: .3rem .55rem;
+  background: var(--panel-light);
+  font-size: .76rem;
+  line-height: 1.45;
+}
+
+.phase-effect .effect-owner {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: .05rem .4rem;
+  color: var(--muted);
+  font-size: .66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.phase-effect .effect-name { color: var(--violet); }
+.phase-effect .effect-detail { color: var(--muted); }
+
 .phase .round-sides { padding: .7rem .8rem .8rem; }
 
 .remaining {
@@ -1326,6 +1401,25 @@ button.primary:hover { filter: brightness(1.08); }
 }
 
 .dice-group.scored { border-left-color: var(--gold); }
+
+/* A technology die sat in the same list as the ships' own dice and read as though some
+   unit had rolled it. The violet edge and tag mark it as the card's die, and it keeps
+   the unit chip so you can still see which unit was handed the extra roll. */
+.dice-group.from-tech { border-left-color: var(--violet); }
+.dice-group.from-tech .dice-who { color: var(--violet); }
+.dice-group.from-tech .unit-chip { opacity: .55; }
+
+.tech-die-tag {
+  flex: none;
+  border: 1px solid var(--violet-soft);
+  border-radius: 999px;
+  padding: 0 .3rem;
+  color: var(--violet);
+  font-size: .58rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
 
 .dice-who {
   display: flex;

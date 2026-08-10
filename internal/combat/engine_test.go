@@ -1595,3 +1595,268 @@ func TestShipNumberingDoesNotDisturbTheDiceStream(t *testing.T) {
 		}
 	}
 }
+
+// ---------------------------------------------------------------- technology reporting
+
+// effectNamed finds a reported technology in a phase, so a test can assert both that the
+// card fired and that it was attributed to the right side.
+func effectNamed(t *testing.T, phase Phase, name string) PhaseEffect {
+	t.Helper()
+	for _, effect := range phase.Effects {
+		if effect.Name == name {
+			return effect
+		}
+	}
+	t.Fatalf("phase %q reported %d effects, none of them %q: %+v", phase.Name, len(phase.Effects), name, phase.Effects)
+	return PhaseEffect{}
+}
+
+func hasEffect(phase Phase, name string) bool {
+	for _, effect := range phase.Effects {
+		if effect.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// A technology that changed the outcome has to say so in the window where it acted.
+// Without this a player sees a fleet lose ships it had no reason to lose and cannot tell
+// whether the resolver applied their card at all.
+func TestTechnologiesAreReportedInTheWindowTheyActed(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{
+			Name:         "Attacker",
+			Units:        map[UnitType]int{Fighter: 3, Cruiser: 2},
+			Technologies: []string{"antimass-deflectors"},
+		},
+		Defender: Force{
+			Name:         "Defender",
+			Units:        map[UnitType]int{PDS: 2, Cruiser: 1},
+			Technologies: []string{"graviton-laser-system", "plasma-scoring"},
+		},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	phase := phaseNamed(t, result, "Space Cannon Offense")
+	if got := effectNamed(t, phase, "Graviton Laser System").Side; got != "Defender" {
+		t.Errorf("Graviton Laser System credited to %q, want the side that owns it", got)
+	}
+	if got := effectNamed(t, phase, "Plasma Scoring").Side; got != "Defender" {
+		t.Errorf("Plasma Scoring credited to %q, want the side that owns it", got)
+	}
+	// Antimass Deflectors belongs to the side being shot at, not the side rolling.
+	if got := effectNamed(t, phase, "Antimass Deflectors").Side; got != "Attacker" {
+		t.Errorf("Antimass Deflectors credited to %q, want the side that owns it", got)
+	}
+}
+
+// Owning a card is not the same as it having done something. Graviton Laser System only
+// changes anything when the target has fighters to protect and non-fighter ships to
+// redirect the hits onto, and reporting it otherwise would be a lie about the roll.
+func TestATechnologyThatChangedNothingIsNotReported(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 3}},
+		Defender: Force{
+			Name:         "Defender",
+			Units:        map[UnitType]int{PDS: 2, Cruiser: 1},
+			Technologies: []string{"graviton-laser-system"},
+		},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	phase := phaseNamed(t, result, "Space Cannon Offense")
+	if hasEffect(phase, "Graviton Laser System") {
+		t.Error("Graviton Laser System was reported against a fleet with no fighters, where it cannot change which unit is removed")
+	}
+}
+
+// Assault Cannon destroys a ship before a single die is rolled, which is the least
+// explicable loss in the log unless it is named.
+func TestAssaultCannonIsNamedForTheShipItDestroys(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{
+			Name:         "Attacker",
+			Units:        map[UnitType]int{Cruiser: 4},
+			Technologies: []string{"assault-cannon"},
+		},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Dreadnought: 2, Cruiser: 2}},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	effect := effectNamed(t, phaseNamed(t, result, "Start of Space Combat"), "Assault Cannon")
+	if effect.Side != "Attacker" {
+		t.Errorf("Assault Cannon credited to %q, want Attacker", effect.Side)
+	}
+	if !strings.Contains(effect.Detail, "Cruiser") {
+		t.Errorf("Assault Cannon detail %q does not name the ship that was destroyed", effect.Detail)
+	}
+}
+
+// The card says the opponent destroys one of their own non-fighter ships, so the choice
+// is theirs and their casualty priority decides it. Ignoring the override let a player
+// drag Cruiser to the bottom of their list and still lose it first.
+func TestAssaultCannonLetsTheOpponentChooseTheShip(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{
+			Name:         "Attacker",
+			Units:        map[UnitType]int{Cruiser: 4},
+			Technologies: []string{"assault-cannon"},
+		},
+		Defender: Force{
+			Name:          "Defender",
+			Units:         map[UnitType]int{Dreadnought: 2, Cruiser: 2},
+			CasualtyOrder: []UnitType{Dreadnought, Cruiser},
+		},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	destroyed := phaseNamed(t, result, "Start of Space Combat").Defender.Damage.Destroyed
+	if destroyed[Dreadnought] != 1 || destroyed[Cruiser] != 0 {
+		t.Errorf("Assault Cannon destroyed %v, want the Dreadnought the defender ranked first", destroyed)
+	}
+}
+
+// Plasma Scoring gives the extra die to one of the units that is firing. Labelling it a
+// PDS was wrong for a Bombardment, where no PDS is involved at all.
+func TestThePlasmaScoringDieBelongsToAFiringUnit(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{
+			Name:         "Attacker",
+			Units:        map[UnitType]int{Dreadnought: 2, Carrier: 1, Infantry: 2},
+			Technologies: []string{"plasma-scoring"},
+		},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 3}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(3)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	phase := phaseNamed(t, result, "Bombardment")
+	var bonus []Die
+	for _, die := range phase.Attacker.Dice {
+		if die.Bonus {
+			bonus = append(bonus, die)
+		}
+	}
+	if len(bonus) != 1 {
+		t.Fatalf("got %d bonus dice, want exactly 1", len(bonus))
+	}
+	if bonus[0].Unit != Dreadnought {
+		t.Errorf("the Plasma Scoring die was rolled by %s, want the Dreadnought that is bombarding", bonus[0].Unit)
+	}
+	if !hasEffect(phase, "Plasma Scoring") {
+		t.Error("the Bombardment window does not report Plasma Scoring")
+	}
+}
+
+// Every technology in the catalogue should be able to show itself in the log. This is a
+// guard against adding an eighth card that resolves silently.
+func TestEveryCombatTechnologyCanReportItself(t *testing.T) {
+	covered := map[string]bool{}
+
+	// The owner matters: the cards that key off Space Cannon can only fire for the side
+	// holding the PDS, and Antimass Deflectors only reports for the side being shot at.
+	for _, testCase := range []struct {
+		technology     string
+		phase          string
+		defenderOwnsIt bool
+		battle         Battle
+	}{
+		{"graviton-laser-system", "Space Cannon Offense", true, Battle{
+			Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Fighter: 3, Cruiser: 2}},
+			Defender: Force{Name: "Defender", Units: map[UnitType]int{PDS: 2, Cruiser: 1}},
+		}},
+		{"plasma-scoring", "Space Cannon Offense", true, Battle{
+			Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 2}},
+			Defender: Force{Name: "Defender", Units: map[UnitType]int{PDS: 2, Cruiser: 1}},
+		}},
+		{"antimass-deflectors", "Space Cannon Offense", false, Battle{
+			Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 2}},
+			Defender: Force{Name: "Defender", Units: map[UnitType]int{PDS: 2, Cruiser: 1}},
+		}},
+		{"assault-cannon", "Start of Space Combat", false, Battle{
+			Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 4}},
+			Defender: Force{Name: "Defender", Units: map[UnitType]int{Cruiser: 2}},
+		}},
+		{"duranium-armor", "Assign hits", false, Battle{
+			Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Dreadnought: 3}},
+			Defender: Force{Name: "Defender", Units: map[UnitType]int{Dreadnought: 3}},
+		}},
+		{"magen-defense-grid", "Magen Defense Grid", true, Battle{
+			Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Carrier: 1, Infantry: 3}},
+			Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 2, PDS: 1}},
+			Invade:   true,
+		}},
+		{"x-89-bacterial-weapon", "Bombardment", false, Battle{
+			Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Dreadnought: 3, Carrier: 1, Infantry: 3}},
+			Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 4}},
+			Invade:   true,
+		}},
+	} {
+		t.Run(testCase.technology, func(t *testing.T) {
+			battle := testCase.battle
+			if testCase.defenderOwnsIt {
+				battle.Defender.Technologies = []string{testCase.technology}
+			} else {
+				battle.Attacker.Technologies = []string{testCase.technology}
+			}
+
+			// Seeded battles are not all alike, so look for the card across a spread of
+			// them rather than tying the assertion to one lucky roll.
+			for seed := int64(1); seed <= 40; seed++ {
+				result, err := Resolve(battle, rand.New(rand.NewSource(seed)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, phase := range result.Phases {
+					if strings.Contains(phase.Name, testCase.phase) && hasEffect(phase, Technologies[testCase.technology].Name) {
+						return
+					}
+				}
+			}
+			t.Errorf("%s never reported itself in a %q window across 40 seeds", testCase.technology, testCase.phase)
+		})
+		covered[testCase.technology] = true
+	}
+
+	// Adding an eighth card should not be able to slip past this test by simply not being
+	// listed above. A technology that cannot show itself in the log is invisible to the
+	// player, which is the whole failure this test exists to prevent.
+	for id := range Technologies {
+		if !covered[id] {
+			t.Errorf("%s is offered in the form but no case here proves it can report itself in the log", id)
+		}
+	}
+}
+
+// Antimass Deflectors is the one card reported against the side that did not roll, so it
+// gets its own check that it appears whenever the opponent actually fires Space Cannon.
+func TestAntimassDeflectorsIsReportedAgainstTheShooter(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{
+			Name:         "Attacker",
+			Units:        map[UnitType]int{Cruiser: 2},
+			Technologies: []string{"antimass-deflectors"},
+		},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{PDS: 2, Cruiser: 1}},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	effect := effectNamed(t, phaseNamed(t, result, "Space Cannon Offense"), "Antimass Deflectors")
+	if !strings.Contains(effect.Detail, "Defender") {
+		t.Errorf("detail %q does not name the side whose dice were reduced", effect.Detail)
+	}
+}

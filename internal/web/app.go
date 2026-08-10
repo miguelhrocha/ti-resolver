@@ -167,6 +167,9 @@ type diceGroupData struct {
 	Label string
 	Dice  []combat.Die
 	Hits  int
+	// Bonus marks a group granted by a technology rather than rolled by a ship in the
+	// normal course of the phase, so the log can show it as a card's doing.
+	Bonus bool
 }
 
 type damageData struct {
@@ -597,6 +600,7 @@ func diceGroups(dice []combat.Die, names map[combat.UnitType]string) []diceGroup
 		// effect that granted it instead of being blamed on a unit that did not roll it.
 		if die.Bonus {
 			group.Label = "Plasma Scoring"
+			group.Bonus = true
 		} else {
 			group.Label = fmt.Sprintf("%s %d", name, die.Ship)
 		}

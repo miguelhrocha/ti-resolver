@@ -3,6 +3,7 @@ package combat
 import (
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 )
 
@@ -137,6 +138,13 @@ func resolveSpaceCannonOffense(result *Result, attacker, defender *sideState, rn
 		defenderDice, defenderHits = rollAbility(*defender, *attacker, spaceCannonAbility, 0, rng)
 	}
 
+	// Read before any hits land: assigning them is what removes the fighters and ships
+	// that decide whether Graviton Laser System changed anything.
+	effects := abilityEffects(*attacker, *defender, spaceCannonAbility, attackerDice)
+	effects = append(effects, abilityEffects(*defender, *attacker, spaceCannonAbility, defenderDice)...)
+	effects = append(effects, gravitonEffect(*attacker, *defender, attackerHits)...)
+	effects = append(effects, gravitonEffect(*defender, *attacker, defenderHits)...)
+
 	attackerDamage := applyHits(attacker, defenderHits, hitOptions{
 		eligible: isShip, allowSustain: true, allowShields: true,
 		sustainBlocked: blocksShipSustain(*defender),
@@ -151,6 +159,7 @@ func resolveSpaceCannonOffense(result *Result, attacker, defender *sideState, rn
 	result.Phases = append(result.Phases, Phase{
 		Name:        "Space Cannon Offense",
 		Description: description,
+		Effects:     effects,
 		Attacker:    phaseSide(attackerDice, attackerHits, attackerDamage, *attacker),
 		Defender:    phaseSide(defenderDice, defenderHits, defenderDamage, *defender),
 	})
@@ -217,9 +226,12 @@ func resolveSpaceCombat(result *Result, attacker, defender *sideState, rng rolle
 		})
 		repairWithDuraniumArmor(attacker, &attackerDamage)
 		repairWithDuraniumArmor(defender, &defenderDamage)
+		roundEffects := duraniumEffect(*attacker, attackerDamage)
+		roundEffects = append(roundEffects, duraniumEffect(*defender, defenderDamage)...)
 		result.Phases = append(result.Phases, Phase{
 			Name:        fmt.Sprintf("Space combat · round %d · Assign hits", round),
 			Description: "Sustain Damage, casualties, and Duranium Armor repairs are resolved simultaneously.",
+			Effects:     roundEffects,
 			Attacker:    phaseSide(nil, 0, attackerDamage, *attacker),
 			Defender:    phaseSide(nil, 0, defenderDamage, *defender),
 		})
@@ -368,10 +380,7 @@ func capacityLosses(side *sideState, retreated, garrisoned bool) (Damage, string
 		if excess <= 0 {
 			break
 		}
-		take := side.units[unit]
-		if take > excess {
-			take = excess
-		}
+		take := min(side.units[unit], excess)
 		damage.Destroyed[unit] += take
 		removed[unit] += take
 		side.units[unit] -= take
@@ -427,6 +436,12 @@ func resolveStartOfSpaceCombat(result *Result, attacker, defender *sideState, rn
 	// Each side's Assault Cannon destroys an opposing ship, so the losses belong to the other side.
 	defenderDamage := assaultCannon(attacker, defender)
 	attackerDamage := assaultCannon(defender, attacker)
+
+	// Read now, while these losses are the Assault Cannon's alone. Damage carries maps, so
+	// the merges below would otherwise show through any copy taken here and an Ambush kill
+	// would be reported as an Assault Cannon one.
+	effects := assaultCannonEffect(*attacker, *defender, defenderDamage)
+	effects = append(effects, assaultCannonEffect(*defender, *attacker, attackerDamage)...)
 	attackerDice, attackerHits := ambush(*attacker, rng)
 	defenderDice, defenderHits := ambush(*defender, rng)
 
@@ -446,6 +461,7 @@ func resolveStartOfSpaceCombat(result *Result, attacker, defender *sideState, rn
 	result.Phases = append(result.Phases, Phase{
 		Name:        "Start of Space Combat",
 		Description: "Resolve Assault Cannon, Mentak Ambush, and other start-of-combat abilities.",
+		Effects:     effects,
 		Attacker:    phaseSide(attackerDice, attackerHits, attackerDamage, *attacker),
 		Defender:    phaseSide(defenderDice, defenderHits, defenderDamage, *defender),
 	})
@@ -460,13 +476,33 @@ func assaultCannon(side, opponent *sideState) Damage {
 	if countRole(*side, isNonFighterShip) < 3 {
 		return damage
 	}
-	for _, unit := range sortedUnitTypes(opponent.force, opponent.units, isNonFighterShip) {
+	// The opponent chooses which of their ships to destroy, so their own casualty order
+	// decides it. Assault Cannon destroys outright rather than assigning a hit, so
+	// Sustain Damage cannot intervene and the ship is removed even if it could absorb one.
+	for _, unit := range casualtyOrder(*opponent, hitOptions{eligible: isNonFighterShip}) {
 		opponent.units[unit]--
 		opponent.damaged[unit] = min(opponent.damaged[unit], opponent.units[unit])
 		damage.Destroyed[unit]++
 		break
 	}
 	return damage
+}
+
+// assaultCannonEffect names the technology behind a ship that vanished before a die was
+// rolled, which is otherwise the most unexplained loss in the whole log.
+func assaultCannonEffect(side, opponent sideState, damage Damage) []PhaseEffect {
+	for _, unit := range UnitOrder {
+		if damage.Destroyed[unit] == 0 {
+			continue
+		}
+		return []PhaseEffect{{
+			Side: side.force.Name,
+			Name: "Assault Cannon",
+			Detail: "destroyed " + opponent.force.Name + "'s " + Profile(opponent.force, unit).Name +
+				" outright, with no roll and no Sustain Damage",
+		}}
+	}
+	return nil
 }
 
 func ambush(side sideState, rng roller) ([]Die, int) {
@@ -502,10 +538,15 @@ func resolveInvasion(result *Result, attacker, defender *sideState, planetaryShi
 	))
 
 	defenderDice, defenderHits := rollAbility(*defender, *attacker, spaceCannonAbility, 0, rng)
+	// Graviton Laser System is deliberately absent here. It restricts hits to non-fighter
+	// ships "if able", and the only units in range of Space Cannon Defense are the ground
+	// forces being committed, so there is never anything for it to redirect them to.
+	cannonEffects := abilityEffects(*defender, *attacker, spaceCannonAbility, defenderDice)
 	attackerDamage := applyHits(attacker, defenderHits, hitOptions{eligible: isGroundForce, allowSustain: true})
 	result.Phases = append(result.Phases, Phase{
 		Name:        "Invasion · Space Cannon Defense",
 		Description: "Defending PDS units fire at committed ground forces.",
+		Effects:     cannonEffects,
 		Attacker:    phaseSide(nil, 0, attackerDamage, *attacker),
 		Defender:    phaseSide(defenderDice, defenderHits, Damage{}, *defender),
 	})
@@ -529,9 +570,12 @@ func resolveInvasion(result *Result, attacker, defender *sideState, planetaryShi
 		defenderDamage := applyHits(defender, attackerHits, hitOptions{eligible: isGroundForce, allowSustain: true})
 		repairWithDuraniumArmor(attacker, &attackerDamage)
 		repairWithDuraniumArmor(defender, &defenderDamage)
+		roundEffects := duraniumEffect(*attacker, attackerDamage)
+		roundEffects = append(roundEffects, duraniumEffect(*defender, defenderDamage)...)
 		result.Phases = append(result.Phases, Phase{
 			Name:        fmt.Sprintf("Ground combat · round %d · Assign hits", round),
 			Description: "Sustain Damage, casualties, and Duranium Armor repairs are resolved simultaneously.",
+			Effects:     roundEffects,
 			Attacker:    phaseSide(nil, 0, attackerDamage, *attacker),
 			Defender:    phaseSide(nil, 0, defenderDamage, *defender),
 		})
@@ -579,20 +623,31 @@ func resolveBombardment(result *Result, attacker, defender *sideState, planetary
 	}
 
 	dice, hits := rollAbility(*attacker, *defender, bombardmentAbility, 0, rng)
+	effects := abilityEffects(*attacker, *defender, bombardmentAbility, dice)
 	damage := applyHits(defender, hits, hitOptions{eligible: isGroundForce, allowSustain: true})
 	description := "Bombardment hits are assigned to defending ground forces."
 	if hits > 0 && hasTech(attacker.force, "x-89-bacterial-weapon") {
+		swept := 0
 		for _, unit := range sortedUnitTypes(defender.force, defender.units, isGroundForce) {
+			swept += defender.units[unit]
 			damage.Destroyed[unit] += defender.units[unit]
 			defender.units[unit] = 0
 			defender.damaged[unit] = 0
 		}
 		description = "X-89 Bacterial Weapon destroys every ground force on the planet."
+		if swept > 0 {
+			effects = append(effects, PhaseEffect{
+				Side:   attacker.force.Name,
+				Name:   "X-89 Bacterial Weapon",
+				Detail: fmt.Sprintf("destroyed the %s remaining on the planet after the Bombardment hit", carriedCount(swept)),
+			})
+		}
 	}
 
 	result.Phases = append(result.Phases, Phase{
 		Name:        name,
 		Description: description,
+		Effects:     effects,
 		Attacker:    phaseSide(dice, hits, Damage{}, *attacker),
 		Defender:    phaseSide(nil, 0, damage, *defender),
 	})
@@ -601,23 +656,32 @@ func resolveBombardment(result *Result, attacker, defender *sideState, planetary
 func resolveMagenDefenseGrid(result *Result, attacker, defender *sideState) {
 	attackerDamage := newDamage()
 	defenderDamage := newDamage()
-	triggered := false
+	var effects []PhaseEffect
 
 	if hasTech(defender.force, "magen-defense-grid") && defender.units[PDS] > 0 {
 		merge(&attackerDamage, applyHits(attacker, 1, hitOptions{eligible: isGroundForce, allowSustain: true}))
-		triggered = true
+		effects = append(effects, PhaseEffect{
+			Side:   defender.force.Name,
+			Name:   "Magen Defense Grid",
+			Detail: "produced 1 hit against " + attacker.force.Name + "'s ground forces before the first round",
+		})
 	}
 	if hasTech(attacker.force, "magen-defense-grid") && attacker.units[PDS] > 0 {
 		merge(&defenderDamage, applyHits(defender, 1, hitOptions{eligible: isGroundForce, allowSustain: true}))
-		triggered = true
+		effects = append(effects, PhaseEffect{
+			Side:   attacker.force.Name,
+			Name:   "Magen Defense Grid",
+			Detail: "produced 1 hit against " + defender.force.Name + "'s ground forces before the first round",
+		})
 	}
-	if !triggered {
+	if len(effects) == 0 {
 		return
 	}
 
 	result.Phases = append(result.Phases, Phase{
 		Name:        "Ground combat · Magen Defense Grid",
 		Description: "A structure on the planet produces 1 hit before ground combat begins.",
+		Effects:     effects,
 		Attacker:    phaseSide(nil, 0, attackerDamage, *attacker),
 		Defender:    phaseSide(nil, 0, defenderDamage, *defender),
 	})
@@ -632,6 +696,7 @@ func rollAbility(side, opponent sideState, kind ability, round int, rng roller) 
 	}
 
 	best := 0
+	bestUnit := PDS
 	for _, unit := range UnitOrder {
 		profile := Profile(side.force, unit)
 		target, dicePerUnit := abilityProfile(profile, kind)
@@ -647,6 +712,7 @@ func rollAbility(side, opponent sideState, kind ability, round int, rng roller) 
 		target += penalty
 		if best == 0 || target < best {
 			best = target
+			bestUnit = unit
 		}
 		for ship := 1; ship <= side.units[unit]; ship++ {
 			for range dicePerUnit {
@@ -661,10 +727,13 @@ func rollAbility(side, opponent sideState, kind ability, round int, rng roller) 
 		}
 	}
 
+	// Plasma Scoring lets one of the firing units roll a single extra die, so the die is
+	// attributed to the unit that would actually be chosen: the one that hits on the
+	// lowest number. Naming the unit matters because a Bombardment has no PDS in it.
 	if best > 0 && hasTech(side.force, "plasma-scoring") && (kind == spaceCannonAbility || kind == bombardmentAbility) {
 		value := rng.Intn(10) + 1
 		hit := value >= best
-		dice = append(dice, Die{Unit: PDS, Value: value, Target: best, Hit: hit, Bonus: true})
+		dice = append(dice, Die{Unit: bestUnit, Value: value, Target: best, Hit: hit, Bonus: true})
 		if hit {
 			hits++
 		}
@@ -978,22 +1047,97 @@ func gravitonPriority(source Force) func(UnitProfile) bool {
 	return isNonFighterShip
 }
 
-func hasModifier(force Force, id string) bool {
-	for _, modifier := range force.Modifiers {
-		if modifier == id {
+// ---------------------------------------------------------------- effect reporting
+//
+// Each of these reports a technology only once it has demonstrably changed something.
+// The alternative, listing every card a side owns, would tell a player that Graviton
+// Laser System applied in a window where the target had no fighters to protect and the
+// outcome would have been identical without it.
+
+// hasBonusDie reports whether Plasma Scoring's extra die was actually rolled.
+func hasBonusDie(dice []Die) bool {
+	for _, die := range dice {
+		if die.Bonus {
 			return true
 		}
 	}
 	return false
 }
 
-func hasTech(force Force, id string) bool {
-	for _, technology := range force.Technologies {
-		if technology == id {
-			return true
-		}
+// abilityEffects covers the two technologies that change an ability roll itself: the
+// extra die the shooter gained, and the penalty the target imposed on every die.
+// Antimass Deflectors is Space Cannon only, which is why the kind is checked here.
+func abilityEffects(shooter, target sideState, kind ability, dice []Die) []PhaseEffect {
+	var effects []PhaseEffect
+	if hasBonusDie(dice) {
+		effects = append(effects, PhaseEffect{
+			Side:   shooter.force.Name,
+			Name:   "Plasma Scoring",
+			Detail: "rolled 1 additional die for " + abilityName(kind),
+		})
 	}
-	return false
+	if len(dice) > 0 && kind == spaceCannonAbility && hasTech(target.force, "antimass-deflectors") {
+		effects = append(effects, PhaseEffect{
+			Side:   target.force.Name,
+			Name:   "Antimass Deflectors",
+			Detail: "applied −1 to every die " + shooter.force.Name + " rolled",
+		})
+	}
+	return effects
+}
+
+// gravitonEffect reports Graviton Laser System only when it had something to change. The
+// hits have to exist, and the target has to hold both fighters and non-fighter ships, or
+// the restriction makes no difference to what is removed. It has to be read before the
+// hits are applied, because applying them is what changes the fleet it inspects.
+func gravitonEffect(shooter, target sideState, hits int) []PhaseEffect {
+	if hits == 0 || !hasTech(shooter.force, "graviton-laser-system") {
+		return nil
+	}
+	if countRole(target, isFighter) == 0 || countRole(target, isNonFighterShip) == 0 {
+		return nil
+	}
+	return []PhaseEffect{{
+		Side:   shooter.force.Name,
+		Name:   "Graviton Laser System",
+		Detail: "forced " + target.force.Name + " to assign the hits to non-fighter ships",
+	}}
+}
+
+// duraniumEffect reports the repair that Duranium Armor actually made.
+func duraniumEffect(side sideState, damage Damage) []PhaseEffect {
+	for _, unit := range UnitOrder {
+		if damage.Repaired[unit] == 0 {
+			continue
+		}
+		return []PhaseEffect{{
+			Side:   side.force.Name,
+			Name:   "Duranium Armor",
+			Detail: "repaired 1 damaged " + Profile(side.force, unit).Name,
+		}}
+	}
+	return nil
+}
+
+func abilityName(kind ability) string {
+	switch kind {
+	case spaceCannonAbility:
+		return "Space Cannon"
+	case bombardmentAbility:
+		return "Bombardment"
+	case antiFighterAbility:
+		return "Anti-Fighter Barrage"
+	default:
+		return "combat"
+	}
+}
+
+func hasModifier(force Force, id string) bool {
+	return slices.Contains(force.Modifiers, id)
+}
+
+func hasTech(force Force, id string) bool {
+	return slices.Contains(force.Technologies, id)
 }
 
 func isShip(profile UnitProfile) bool {

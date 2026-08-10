@@ -2,6 +2,7 @@ package combat
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 )
 
@@ -239,11 +240,24 @@ type PhaseSide struct {
 	Remaining map[UnitType]int
 }
 
+// PhaseEffect names a rule that changed what happened in one window of the battle.
+// Owning a technology is not enough to be listed here: an effect is only recorded once it
+// has actually altered a roll, a hit assignment, or a unit. A card that was held but
+// never mattered would otherwise read as though it had done something.
+type PhaseEffect struct {
+	// Side is the force the card belongs to, which is often not the side it acted on.
+	Side   string
+	Name   string
+	Detail string
+}
+
 type Phase struct {
 	Name        string
 	Description string
-	Attacker    PhaseSide
-	Defender    PhaseSide
+	// Effects attributes the outcome of this window to the technologies behind it.
+	Effects  []PhaseEffect
+	Attacker PhaseSide
+	Defender PhaseSide
 }
 
 type Result struct {
@@ -361,9 +375,7 @@ func (f Force) Validate() error {
 
 func cloneUnits(units map[UnitType]int) map[UnitType]int {
 	cloned := make(map[UnitType]int, len(units))
-	for unit, count := range units {
-		cloned[unit] = count
-	}
+	maps.Copy(cloned, units)
 	return cloned
 }
 

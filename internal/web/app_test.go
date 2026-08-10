@@ -1297,3 +1297,106 @@ func TestASingleHitIsReportedInTheSingular(t *testing.T) {
 		t.Error("a single hit was reported as \"1 hits\"")
 	}
 }
+
+// The engine can attribute a technology perfectly and it is still invisible if the
+// template drops it, so the rendered page is checked rather than the Result alone.
+func TestTheLogRendersTheTechnologyBehindEachWindow(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), strings.Join([]string{
+		"attacker_name=Attacker",
+		"attacker_fighter=3",
+		"attacker_cruiser=2",
+		"attacker_technologies=antimass-deflectors",
+		"defender_name=Defender",
+		"defender_pds=2",
+		"defender_cruiser=1",
+		"defender_technologies=graviton-laser-system",
+		"defender_technologies=plasma-scoring",
+		"seed=4",
+	}, "&"))
+
+	for _, want := range []string{
+		"Graviton Laser System",
+		"Plasma Scoring",
+		"Antimass Deflectors",
+		`class="phase-effect"`,
+		`class="effect-owner"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the battle log never mentions %q, so the player cannot tell the card was applied", want)
+		}
+	}
+
+	// The attribution has to survive into the markup, not just the wording.
+	if !strings.Contains(body, "forced Attacker to assign the hits to non-fighter ships") {
+		t.Error("the log does not say what Graviton Laser System actually did")
+	}
+}
+
+// A side that owns nothing should see no effect rows at all, so the list cannot become
+// decorative noise that appears on every window regardless of what happened.
+func TestALogWithoutTechnologyHasNoEffectRows(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), strings.Join([]string{
+		"attacker_name=Attacker",
+		"attacker_cruiser=3",
+		"defender_name=Defender",
+		"defender_cruiser=3",
+		"seed=4",
+	}, "&"))
+
+	if strings.Contains(body, `class="phase-effect"`) {
+		t.Error("a battle with no technology still rendered technology attributions")
+	}
+}
+
+// The bonus die sits in the same list as the ships' own dice, so without a marker of its
+// own it reads as though some unit rolled it. Only the technology die may carry it.
+func TestOnlyTheTechnologyDieIsMarkedAsBonus(t *testing.T) {
+	groups := diceGroups([]combat.Die{
+		{Unit: combat.PDS, Ship: 1, Value: 9, Target: 6, Hit: true},
+		{Unit: combat.PDS, Ship: 2, Value: 3, Target: 6},
+		{Unit: combat.PDS, Value: 8, Target: 6, Hit: true, Bonus: true},
+	}, nil)
+
+	if len(groups) != 3 {
+		t.Fatalf("%d groups, want 3: %+v", len(groups), groups)
+	}
+	for i, group := range groups[:2] {
+		if group.Bonus {
+			t.Errorf("group %d (%s) is a ship's own volley but is marked as a technology die", i, group.Label)
+		}
+	}
+	if !groups[2].Bonus {
+		t.Error("the Plasma Scoring die is not marked, so the log cannot set it apart from a ship's roll")
+	}
+}
+
+// The marker is only worth anything if it survives into the page the player reads.
+func TestTheTechnologyDieIsSetApartInTheRenderedLog(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), strings.Join([]string{
+		"attacker_name=Attacker",
+		"attacker_cruiser=2",
+		"defender_name=Defender",
+		"defender_pds=2",
+		"defender_cruiser=1",
+		"defender_technologies=plasma-scoring",
+		"seed=4",
+	}, "&"))
+
+	for _, want := range []string{"from-tech", "tech-die-tag"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the rendered log never marks the bonus die with %q", want)
+		}
+	}
+
+	// A battle without the card must not decorate ordinary dice.
+	plain := resolveBody(t, newTestApp(t).Handler(), strings.Join([]string{
+		"attacker_name=Attacker",
+		"attacker_cruiser=2",
+		"defender_name=Defender",
+		"defender_pds=2",
+		"seed=4",
+	}, "&"))
+	if strings.Contains(plain, "from-tech") {
+		t.Error("a battle with no technology still marked a die as coming from a card")
+	}
+}

@@ -71,6 +71,19 @@ Leave the field empty, which is the normal case, and every resolution rolls fres
 | Plasma Scoring | +1 die to Space Cannon and Bombardment rolls |
 | X-89 Bacterial Weapon | Destroys all ground forces when Bombardment hits |
 
+Each stage of the battle log gathers the technologies that acted in it into their own
+band, naming the card, who owns it, and what it changed, so you can see that Graviton
+Laser System pushed the hits off your fighters rather than having to infer it from the
+survivors. A die granted by a card is marked in the roll as well, rather than being
+listed as though a ship had rolled it. Technology is shown in violet throughout: gold
+marks the attacker and cyan the defender, and a card belongs to a side without being
+that side.
+
+A card is only listed once it actually changed the outcome: Graviton Laser System stays
+quiet in a window that produced no hits, or where the target held nothing but fighters
+and the hits fall through to them anyway, which is what the card's "if able" clause
+means.
+
 ### Factions and flagships
 
 All 24 Prophecy of Kings factions plus The Council Keleres are selectable from a searchable dropdown, sorted alphabetically while ignoring a leading "The". Search matches the faction name, its identifier, its expansion, and its flagship name.

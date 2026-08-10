@@ -12,10 +12,33 @@
 
   // ---------------------------------------------------------------- fleet counts
 
+  // A row's capacity depends on whether its upgrade is ticked, and ticking it does not
+  // re-render the row, so the level II value travels with the row and is picked here.
+  const capacityOf = (box) => {
+    const unit = box.closest('.unit');
+    const upgraded = unit?.querySelector('input[type="checkbox"][name*="_upgrade_"]')?.checked;
+    const key = upgraded ? 'capacityUpgraded' : 'capacity';
+    return Number.parseInt(box.dataset[key], 10) || 0;
+  };
+
+  // Ground forces standing on a planet are exempt from capacity, and the defender's are
+  // on the planet whenever one is in play: an invasion, a Planetary Shield, or a
+  // defending PDS. This mirrors the engine's own rule so the readout agrees with the
+  // result, rather than warning about a garrison that is never at risk.
+  const garrisoned = (fleet) => {
+    if (fleet.dataset.side !== 'defender') return false;
+    if (document.querySelector('input[name="invade"]')?.checked) return true;
+    if (document.querySelector('input[name="planetary_shield"]')?.checked) return true;
+    const pds = fleet.querySelector('input.count[name$="_pds"]');
+    return (Number.parseInt(pds?.value, 10) || 0) > 0;
+  };
+
   // Recount a fleet and light up the rows that have units in them.
   const tally = (fleet) => {
     let ships = 0;
     let ground = 0;
+    let capacity = 0;
+    let carried = 0;
     for (const box of all('input.count', fleet)) {
       const amount = Number.parseInt(box.value, 10) || 0;
       box.closest('.unit')?.classList.toggle('active', amount > 0);
@@ -25,12 +48,43 @@
       } else {
         ground += amount;
       }
+      capacity += capacityOf(box) * amount;
+      if (box.dataset.carried) carried += amount;
     }
+    if (garrisoned(fleet)) {
+      // Only the fighters overhead still need room.
+      carried = 0;
+      for (const box of all('input.count[data-carried]', fleet)) {
+        if (box.dataset.group === 'ship') carried += Number.parseInt(box.value, 10) || 0;
+      }
+    }
+
     const prefix = fleet.dataset.side;
     const shipCell = document.getElementById(`${prefix}-tally-ships`);
     const groundCell = document.getElementById(`${prefix}-tally-ground`);
     if (shipCell) shipCell.textContent = ships;
     if (groundCell) groundCell.textContent = ground;
+    showCapacity(document.getElementById(`${prefix}-tally-capacity`), carried, capacity);
+  };
+
+  // The readout only earns its place once something is aboard. An over-capacity fleet is
+  // called out here because the engine would otherwise remove the excess after the space
+  // combat, which reads as units vanishing.
+  const showCapacity = (cell, carried, capacity) => {
+    if (!cell) return;
+    if (carried === 0 && capacity === 0) {
+      cell.hidden = true;
+      return;
+    }
+    cell.hidden = false;
+    const over = carried > capacity;
+    cell.classList.toggle('over', over);
+    cell.textContent = over
+      ? `⚠ carrying ${carried} / capacity ${capacity}`
+      : `carrying ${carried} / capacity ${capacity}`;
+    cell.title = over
+      ? `${carried - capacity} unit(s) would be removed after space combat: this fleet cannot carry them.`
+      : 'Fighters and ground forces share one pool of capacity.';
   };
 
   const tallyAll = () => all('.fleet').forEach(tally);
@@ -254,6 +308,19 @@
       tally(target.closest('.fleet'));
     } else if (target.matches('.combo-search input')) {
       filterFactions(target);
+    }
+  });
+
+  // Ticking an upgrade changes what a ship can carry, and the invasion and Planetary
+  // Shield boxes decide whether the defending troops are on the planet or in space.
+  // None of these re-render the rows, so the readout has to be recomputed here.
+  document.addEventListener('change', (event) => {
+    const target = event.target;
+    if (target.matches('input[name="invade"], input[name="planetary_shield"]')) {
+      tallyAll();
+    } else if (target.matches('input[type="checkbox"][name*="_upgrade_"]')) {
+      const fleet = target.closest('.fleet');
+      if (fleet) tally(fleet);
     }
   });
 

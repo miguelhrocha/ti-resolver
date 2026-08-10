@@ -233,6 +233,18 @@ body::before {
   font-variant-numeric: tabular-nums;
 }
 
+/* Capacity decides which fighters and ground forces live through the fleet carrying
+   them. Showing it beside the fleet size means an over-capacity fleet is caught before
+   the battle rather than appearing as units removed halfway down the log. */
+.capacity-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.capacity-cell.over {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 .fleet-blurb {
   margin: .5rem 0 1.1rem;
   color: var(--muted);

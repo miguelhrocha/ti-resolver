@@ -115,6 +115,9 @@ type unitInputData struct {
 	UpgradeProfile combat.UnitProfile
 	Count          int
 	Upgraded       bool
+	// Carried marks a unit that occupies capacity rather than providing it. Fighters and
+	// ground forces share one pool, so the fleet readout counts them together.
+	Carried bool
 	// Unique marks a unit the chosen faction replaces, which is what earns it the
 	// faction glyph instead of the generic one.
 	Unique bool
@@ -194,7 +197,8 @@ func New(templatesFS, staticFS, iconsFS fs.FS) (*App, error) {
 				Prefix: prefix, Unit: unit, Group: group,
 				Profile: profile, UpgradeProfile: upgrade,
 				Count: force.Units[unit], Upgraded: force.Upgrades[unit],
-				Unique: unique,
+				Carried: occupiesCapacity(profile),
+				Unique:  unique,
 			}
 			// Faction specific artwork wins, then the faction glyph for a unique unit,
 			// then the generic unit art.
@@ -355,6 +359,14 @@ func servedOverTLS(r *http.Request) bool {
 		proto = proto[:index]
 	}
 	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+// occupiesCapacity reports whether a unit takes up room in a fleet rather than providing
+// it. Fighters and ground forces share a single pool, and structures are built on a
+// planet, so they never ride along. This mirrors the engine's own rule so the readout in
+// the form agrees with the result the engine produces.
+func occupiesCapacity(profile combat.UnitProfile) bool {
+	return profile.Type == combat.Fighter || (profile.GroundForce && !profile.Structure)
 }
 
 // atLevel returns a copy of the force with one unit pinned to a level, so a row can ask

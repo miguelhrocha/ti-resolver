@@ -117,6 +117,7 @@
     <div class="tally" role="status" aria-label="{{.Label}} fleet size">
       <span class="tally-cell"><b id="{{.Prefix}}-tally-ships">0</b> ships</span>
       <span class="tally-cell"><b id="{{.Prefix}}-tally-ground">0</b> ground</span>
+      <span class="tally-cell capacity-cell" id="{{.Prefix}}-tally-capacity" hidden></span>
     </div>
   </header>
   <p class="fleet-blurb">{{.Blurb}}</p>
@@ -325,6 +326,8 @@
       <button type="button" class="step" data-step="-1" tabindex="-1"
               aria-label="One fewer {{.Profile.Name}}">&minus;</button>
       <input class="control count" type="number" data-group="{{.Group}}"
+             data-capacity="{{.Profile.Capacity}}" data-capacity-upgraded="{{.UpgradeProfile.Capacity}}"
+             {{if .Carried}}data-carried="1"{{end}}
              name="{{.Prefix}}_{{.Unit}}" value="{{.Count}}" min="0" max="99"
              inputmode="numeric" enterkeyhint="done" autocomplete="off"
              aria-label="{{.Profile.Name}} count">

@@ -147,7 +147,7 @@ Fighters and ground forces have no capacity of their own: they ride in the space
 | Argent Flight | Strike Wing Alpha I / II | Destroyer | 0 / 0 | **1 / 1** |
 | L1Z1X Mindnet | Super-Dreadnought I / II | Dreadnought | 1 / 1 | **2 / 2** |
 
-Each unit's capacity is shown on its row in the fleet builder, so the numbers can be checked before a battle is resolved.
+Each unit's capacity is shown on its row in the fleet builder, and each side's header keeps a running `carrying N / capacity M` readout that turns red when the fleet is over its limit. It updates as counts and upgrades change, so an illegal fleet is visible before the battle rather than as units removed halfway down the log. Defending ground forces drop out of the count as soon as a planet is in play, which matches how the resolver treats them.
 
 Fighters and ground forces do **not** count against capacity during combat, and the check is made *after* the space winner is decided — so a side can win a space combat with units it then has to remove. The resolver follows that timing exactly: the check runs immediately after the space winner is known, and the battle log records it as its own **After space combat · Capacity** window naming the shortfall, so those losses are attributed rather than appearing from nowhere. Because the owning player chooses what to drop, the removal follows that side's casualty priority, and the drag-and-drop order applies to it.
 

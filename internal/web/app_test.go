@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"math/rand"
 	"net/http"
@@ -264,11 +265,10 @@ func TestIndexUsesSharedControlsAndGroupedCounts(t *testing.T) {
 		}
 	}
 
-	// Matched with a pattern rather than a literal so re-indenting the template cannot
-	// fail a test that is really about which group each unit belongs to.
+	// Read off the field itself rather than matching adjacent attributes, so adding an
+	// attribute cannot fail a test that is really about which group each unit belongs to.
 	grouped := func(unit, group string) bool {
-		pattern := regexp.MustCompile(`data-group="` + group + `"\s+name="attacker_` + regexp.QuoteMeta(unit) + `"`)
-		return pattern.MatchString(body)
+		return strings.Contains(countInput(t, body, "attacker_"+unit), `data-group="`+group+`"`)
 	}
 	for _, unit := range []string{"fighter", "destroyer", "cruiser", "carrier", "dreadnought", "flagship", "war_sun"} {
 		if !grouped(unit, "ship") {
@@ -492,9 +492,79 @@ func TestTheMarkupCarriesTheHooksTheScriptBindsTo(t *testing.T) {
 		`data-move="up"`,
 		`data-move="down"`,
 		`data-default=`,
+		`data-capacity=`,
+		`data-capacity-upgraded=`,
+		`data-carried="1"`,
+		`id="attacker-tally-capacity"`,
+		`id="defender-tally-capacity"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("index page is missing the %s hook, so its control is dead", want)
+		}
+	}
+}
+
+// The capacity readout is only honest if the browser reads the same numbers the engine
+// will. Both levels travel with the row because ticking an upgrade does not re-render it.
+func TestTheRenderedCapacityMatchesTheProfiles(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	body := recorder.Body.String()
+	force := combat.Force{}
+	for _, unit := range combat.UnitOrder {
+		row := countInput(t, body, "attacker_"+string(unit))
+
+		base := combat.Profile(force, unit)
+		upgraded := combat.Profile(combat.Force{Upgrades: map[combat.UnitType]bool{unit: true}}, unit)
+
+		if want := fmt.Sprintf(`data-capacity="%d"`, base.Capacity); !strings.Contains(row, want) {
+			t.Errorf("%s row does not carry %s", unit, want)
+		}
+		if want := fmt.Sprintf(`data-capacity-upgraded="%d"`, upgraded.Capacity); !strings.Contains(row, want) {
+			t.Errorf("%s row does not carry %s", unit, want)
+		}
+		if got, want := strings.Contains(row, `data-carried="1"`), occupiesCapacity(base); got != want {
+			t.Errorf("%s row marks carried as %v, but the engine says %v", unit, got, want)
+		}
+	}
+}
+
+// countInput returns the single count field for a unit. The capacity attributes sit
+// before the name, so the field has to be found by splitting rather than by index.
+func countInput(t *testing.T, body, name string) string {
+	t.Helper()
+	for _, chunk := range strings.Split(body, `<input class="control count"`)[1:] {
+		field := chunk[:strings.Index(chunk, ">")]
+		if strings.Contains(field, `name="`+name+`"`) {
+			return field
+		}
+	}
+	t.Fatalf("no count input named %q was rendered", name)
+	return ""
+}
+
+// occupiesCapacity is the browser-side mirror of the engine's own rule. If the two ever
+// disagree the readout would clear a fleet the resolver then strips units from.
+func TestWhatOccupiesCapacityMatchesTheEngine(t *testing.T) {
+	for _, testCase := range []struct {
+		unit combat.UnitType
+		want bool
+	}{
+		{combat.Fighter, true},
+		{combat.Infantry, true},
+		{combat.Mech, true},
+		{combat.PDS, false},
+		{combat.Carrier, false},
+		{combat.Destroyer, false},
+		{combat.Cruiser, false},
+		{combat.Dreadnought, false},
+		{combat.WarSun, false},
+		{combat.Flagship, false},
+	} {
+		profile := combat.Profile(combat.Force{}, testCase.unit)
+		if got := occupiesCapacity(profile); got != testCase.want {
+			t.Errorf("occupiesCapacity(%s) = %v, want %v", testCase.unit, got, testCase.want)
 		}
 	}
 }

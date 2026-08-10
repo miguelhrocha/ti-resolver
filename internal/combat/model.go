@@ -33,11 +33,14 @@ type UnitProfile struct {
 	Bombardment     int
 	BombardmentDice int
 	Sustain         bool
-	Casualty        int
-	Ship            bool
-	GroundForce     bool
-	Structure       bool
-	CanUpgrade      bool
+	// Capacity is how many fighters and ground forces this unit can carry. It is a
+	// single shared pool: one fighter and one infantry each consume one point.
+	Capacity    int
+	Casualty    int
+	Ship        bool
+	GroundForce bool
+	Structure   bool
+	CanUpgrade  bool
 }
 
 var BaseProfiles = map[UnitType]UnitProfile{
@@ -55,19 +58,20 @@ var BaseProfiles = map[UnitType]UnitProfile{
 	},
 	Carrier: {
 		Type: Carrier, Name: "Carrier", Level: 1, Combat: 9, CombatDice: 1,
-		Casualty: 60, Ship: true, CanUpgrade: true,
+		Capacity: 4, Casualty: 60, Ship: true, CanUpgrade: true,
 	},
 	Dreadnought: {
 		Type: Dreadnought, Name: "Dreadnought", Level: 1, Combat: 5, CombatDice: 1,
-		Bombardment: 5, BombardmentDice: 1, Sustain: true, Casualty: 70, Ship: true, CanUpgrade: true,
+		Bombardment: 5, BombardmentDice: 1, Sustain: true, Capacity: 1, Casualty: 70,
+		Ship: true, CanUpgrade: true,
 	},
 	WarSun: {
 		Type: WarSun, Name: "War Sun", Level: 1, Combat: 3, CombatDice: 3,
-		Bombardment: 3, BombardmentDice: 3, Sustain: true, Casualty: 90, Ship: true,
+		Bombardment: 3, BombardmentDice: 3, Sustain: true, Capacity: 6, Casualty: 90, Ship: true,
 	},
 	Flagship: {
 		Type: Flagship, Name: "Flagship", Level: 1, Combat: 7, CombatDice: 2,
-		Sustain: true, Casualty: 80, Ship: true,
+		Sustain: true, Capacity: 3, Casualty: 80, Ship: true,
 	},
 	Infantry: {
 		Type: Infantry, Name: "Infantry", Level: 1, Combat: 8, CombatDice: 1,
@@ -94,15 +98,16 @@ var UpgradedProfiles = map[UnitType]UnitProfile{
 	},
 	Cruiser: {
 		Type: Cruiser, Name: "Cruiser", Level: 2, Combat: 6, CombatDice: 1,
-		Casualty: 50, Ship: true, CanUpgrade: true,
+		Capacity: 1, Casualty: 50, Ship: true, CanUpgrade: true,
 	},
 	Carrier: {
 		Type: Carrier, Name: "Carrier", Level: 2, Combat: 9, CombatDice: 1,
-		Casualty: 60, Ship: true, CanUpgrade: true,
+		Capacity: 6, Casualty: 60, Ship: true, CanUpgrade: true,
 	},
 	Dreadnought: {
 		Type: Dreadnought, Name: "Dreadnought", Level: 2, Combat: 5, CombatDice: 1,
-		Bombardment: 5, BombardmentDice: 1, Sustain: true, Casualty: 70, Ship: true, CanUpgrade: true,
+		Bombardment: 5, BombardmentDice: 1, Sustain: true, Capacity: 1, Casualty: 70,
+		Ship: true, CanUpgrade: true,
 	},
 	Infantry: {
 		Type: Infantry, Name: "Infantry", Level: 2, Combat: 7, CombatDice: 1,
@@ -298,6 +303,7 @@ func applyFlagship(profile UnitProfile, flagship FlagshipProfile) UnitProfile {
 	profile.SpaceCannonDice = flagship.SpaceCannonDice
 	profile.Bombardment = flagship.Bombardment
 	profile.BombardmentDice = flagship.BombardmentDice
+	profile.Capacity = flagship.Capacity
 	profile.Sustain = true
 	return profile
 }
@@ -371,6 +377,16 @@ func countUnits(units map[UnitType]int, eligible func(UnitProfile) bool, force F
 	return total
 }
 
+// unitRank fixes a canonical position for every unit type so that equal casualty ranks
+// resolve the same way every time.
+var unitRank = func() map[UnitType]int {
+	rank := make(map[UnitType]int, len(UnitOrder))
+	for index, unit := range UnitOrder {
+		rank[unit] = index
+	}
+	return rank
+}()
+
 func sortedUnitTypes(force Force, units map[UnitType]int, eligible func(UnitProfile) bool) []UnitType {
 	types := make([]UnitType, 0, len(units))
 	for unit, count := range units {
@@ -378,8 +394,15 @@ func sortedUnitTypes(force Force, units map[UnitType]int, eligible func(UnitProf
 			types = append(types, unit)
 		}
 	}
+	// Ranks can tie — a fighter and an infantry are both the cheapest thing a player
+	// owns — and the units come out of a map, so ties must be broken on something
+	// stable or the same battle would resolve differently from one run to the next.
 	sort.Slice(types, func(i, j int) bool {
-		return Profile(force, types[i]).Casualty < Profile(force, types[j]).Casualty
+		left, right := Profile(force, types[i]), Profile(force, types[j])
+		if left.Casualty != right.Casualty {
+			return left.Casualty < right.Casualty
+		}
+		return unitRank[types[i]] < unitRank[types[j]]
 	})
 	return types
 }

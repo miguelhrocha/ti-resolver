@@ -18,7 +18,10 @@ type FlagshipProfile struct {
 	SpaceCannonDice int
 	Bombardment     int
 	BombardmentDice int
-	Ability         string
+	// Capacity is the flagship's own capacity. Most flagships carry 3; the exceptions
+	// are set explicitly on the factions that have them.
+	Capacity int
+	Ability  string
 	// Modelled reports whether the engine implements the flagship's special ability.
 	Modelled bool
 }
@@ -175,7 +178,7 @@ var Factions = map[string]Faction{
 		ID: "arborec", Name: "The Arborec", Expansion: baseGame,
 		Abilities: []string{"Mitosis places an infantry on a controlled planet each status phase."},
 		Flagship: FlagshipProfile{
-			Name: "Duha Menaimon", Combat: 7, CombatDice: 2,
+			Name: "Duha Menaimon", Capacity: 5, Combat: 7, CombatDice: 2,
 			Ability: "After you activate this system, you may produce up to 5 units in it.",
 		},
 		unitOverride: func(profile UnitProfile) UnitProfile {
@@ -190,13 +193,15 @@ var Factions = map[string]Faction{
 		ID: "argent-flight", Name: "The Argent Flight", Expansion: pok,
 		Abilities: []string{"Zeal gives an extra vote and lets destroyers be produced with any unit."},
 		Flagship: FlagshipProfile{
-			Name: "Quetzecoatl", Combat: 7, CombatDice: 2, Modelled: true,
+			Name: "Quetzecoatl", Capacity: 3, Combat: 7, CombatDice: 2, Modelled: true,
 			Ability: "Other players cannot use Space Cannon against your ships in this system.",
 		},
 		unitOverride: func(profile UnitProfile) UnitProfile {
-			// Strike Wing Alpha fights one better than a standard destroyer at both levels.
+			// Strike Wing Alpha fights one better than a standard destroyer at both levels
+			// and, uniquely among destroyers, has capacity.
 			if profile.Type == Destroyer {
 				profile.Name = "Strike Wing Alpha"
+				profile.Capacity = 1
 				profile.Combat--
 			}
 			return profile
@@ -206,7 +211,7 @@ var Factions = map[string]Faction{
 		ID: "barony-of-letnev", Name: "The Barony of Letnev", Expansion: baseGame,
 		Abilities: []string{"Munitions Reserves lets you re-roll dice by spending trade goods."},
 		Flagship: FlagshipProfile{
-			Name: "Arc Secundus", Combat: 5, CombatDice: 2, Bombardment: 5, BombardmentDice: 3,
+			Name: "Arc Secundus", Capacity: 3, Combat: 5, CombatDice: 2, Bombardment: 5, BombardmentDice: 3,
 			Ability: "Other players' units in this system lose Planetary Shield. Repairs at the start of each combat round.",
 		},
 	},
@@ -214,7 +219,7 @@ var Factions = map[string]Faction{
 		ID: "clan-of-saar", Name: "The Clan of Saar", Expansion: baseGame,
 		Abilities: []string{"Scavenge gains a trade good whenever you gain control of a planet."},
 		Flagship: FlagshipProfile{
-			Name: "Son of Ragh", Combat: 5, CombatDice: 2, AntiFighter: 6, AntiFighterDice: 4,
+			Name: "Son of Ragh", Capacity: 3, Combat: 5, CombatDice: 2, AntiFighter: 6, AntiFighterDice: 4,
 			Ability: "Anti-Fighter Barrage 6 (×4).",
 		},
 	},
@@ -222,7 +227,7 @@ var Factions = map[string]Faction{
 		ID: "council-keleres", Name: "The Council Keleres", Expansion: codex,
 		Abilities: []string{"The Tribunii copy another faction's starting technology and commodities."},
 		Flagship: FlagshipProfile{
-			Name: "Artemiris", Combat: 7, CombatDice: 2,
+			Name: "Artemiris", Capacity: 6, Combat: 7, CombatDice: 2,
 			Ability: "Other players must spend 2 influence to activate the system that contains this ship.",
 		},
 	},
@@ -230,7 +235,7 @@ var Factions = map[string]Faction{
 		ID: "embers-of-muaat", Name: "The Embers of Muaat", Expansion: baseGame,
 		Abilities: []string{"Star Forge produces fighters and infantry from a war sun's system."},
 		Flagship: FlagshipProfile{
-			Name: "The Inferno", Combat: 5, CombatDice: 2,
+			Name: "The Inferno", Capacity: 3, Combat: 5, CombatDice: 2,
 			Ability: "Spend 1 token from your strategy pool to place a cruiser in this system.",
 		},
 		unitOverride: func(profile UnitProfile) UnitProfile {
@@ -245,7 +250,7 @@ var Factions = map[string]Faction{
 		ID: "emirates-of-hacan", Name: "The Emirates of Hacan", Expansion: baseGame,
 		Abilities: []string{"Masters of Trade ignore the cost of trade agreements and deals."},
 		Flagship: FlagshipProfile{
-			Name: "Wrath of Kenara", Combat: 7, CombatDice: 2,
+			Name: "Wrath of Kenara", Capacity: 3, Combat: 7, CombatDice: 2,
 			Ability: "Spend 1 trade good during combat to apply +1 to this unit's combat rolls.",
 		},
 	},
@@ -253,7 +258,7 @@ var Factions = map[string]Faction{
 		ID: "empyrean", Name: "The Empyrean", Expansion: pok,
 		Abilities: []string{"Voidborn treats nebulae as if you controlled them."},
 		Flagship: FlagshipProfile{
-			Name: "Dynamo", Combat: 5, CombatDice: 2,
+			Name: "Dynamo", Capacity: 3, Combat: 5, CombatDice: 2,
 			Ability: "Spend 2 influence to repair a unit that used Sustain Damage in this or an adjacent system.",
 		},
 	},
@@ -261,15 +266,20 @@ var Factions = map[string]Faction{
 		ID: "federation-of-sol", Name: "The Federation of Sol", Expansion: baseGame,
 		Abilities: []string{"Orbital Drop places 2 infantry on a controlled planet; Versatile gains an extra command token."},
 		Flagship: FlagshipProfile{
-			Name: "Genesis", Combat: 5, CombatDice: 2,
+			Name: "Genesis", Capacity: 12, Combat: 5, CombatDice: 2,
 			Ability: "Place 1 infantry from your reinforcements in this system at the end of each status phase.",
 		},
 		unitOverride: func(profile UnitProfile) UnitProfile {
-			// Advanced Carrier II is a faction technology, so Sol's starting carriers
-			// are ordinary carriers with no Sustain Damage.
-			if profile.Type == Carrier && profile.Level == 2 {
+			// The Advanced Carrier is on Sol's faction sheet at both levels. It fights
+			// exactly like a standard carrier and carries two more, so before capacity
+			// was modelled the level I unit was indistinguishable from a plain carrier.
+			// Sustain Damage arrives only with the level II technology.
+			if profile.Type == Carrier {
 				profile.Name = "Advanced Carrier"
-				profile.Sustain = true
+				profile.Capacity += 2
+				if profile.Level == 2 {
+					profile.Sustain = true
+				}
 			}
 			if profile.Type == Infantry {
 				profile.Name = "Spec Ops"
@@ -282,7 +292,7 @@ var Factions = map[string]Faction{
 		ID: "ghosts-of-creuss", Name: "The Ghosts of Creuss", Expansion: baseGame,
 		Abilities: []string{"Quantum Entanglement and Slipstream reshape adjacency."},
 		Flagship: FlagshipProfile{
-			Name: "Hil Colish", Combat: 5, CombatDice: 1,
+			Name: "Hil Colish", Capacity: 3, Combat: 5, CombatDice: 1,
 			Ability: "This ship's system contains a delta wormhole. It can move out of systems that contain other players' ships.",
 		},
 	},
@@ -291,16 +301,20 @@ var Factions = map[string]Faction{
 		Abilities: []string{"Harrow bombards the planet again after each round of ground combat."},
 		Applied:   []string{"Harrow repeats bombardment after every round of ground combat."},
 		Flagship: FlagshipProfile{
-			Name: "[0.0.1]", Combat: 5, CombatDice: 2, Modelled: true,
+			Name: "[0.0.1]", Capacity: 5, Combat: 5, CombatDice: 2, Modelled: true,
 			Ability: "Hits produced by this ship and your dreadnoughts must be assigned to non-fighter ships if able.",
 		},
 		unitOverride: func(profile UnitProfile) UnitProfile {
-			// Super-Dreadnought II is a faction technology: it fights and bombards one
-			// better than a standard Dreadnought II, which the level I unit does not.
-			if profile.Type == Dreadnought && profile.Level == 2 {
+			// The Super-Dreadnought is on the faction sheet at both levels and carries
+			// one more than a standard dreadnought. Only the level II technology fights
+			// and bombards better, so the level I unit is a capacity upgrade alone.
+			if profile.Type == Dreadnought {
 				profile.Name = "Super-Dreadnought"
-				profile.Combat = 4
-				profile.Bombardment = 4
+				profile.Capacity = 2
+				if profile.Level == 2 {
+					profile.Combat = 4
+					profile.Bombardment = 4
+				}
 			}
 			return profile
 		},
@@ -309,7 +323,7 @@ var Factions = map[string]Faction{
 		ID: "mahact-gene-sorcerers", Name: "The Mahact Gene-Sorcerers", Expansion: pok,
 		Abilities: []string{"Edict captures other players' command tokens into your fleet pool."},
 		Flagship: FlagshipProfile{
-			Name: "Arvicon Rex", Combat: 5, CombatDice: 2,
+			Name: "Arvicon Rex", Capacity: 3, Combat: 5, CombatDice: 2,
 			Ability: "Apply +2 to this unit's combat rolls when the opponent's command token is not in your fleet pool.",
 		},
 	},
@@ -318,7 +332,7 @@ var Factions = map[string]Faction{
 		Abilities: []string{"Ambush fires up to 2 cruisers or destroyers at the start of space combat."},
 		Applied:   []string{"Ambush fires up to 2 cruisers or destroyers before the first round."},
 		Flagship: FlagshipProfile{
-			Name: "Fourth Moon", Combat: 7, CombatDice: 2, Modelled: true,
+			Name: "Fourth Moon", Capacity: 3, Combat: 7, CombatDice: 2, Modelled: true,
 			Ability: "Other players' ships in this system cannot use Sustain Damage.",
 		},
 	},
@@ -326,7 +340,7 @@ var Factions = map[string]Faction{
 		ID: "naalu-collective", Name: "The Naalu Collective", Expansion: baseGame,
 		Abilities: []string{"Telepathic and Foresight give initiative and a free retreat."},
 		Flagship: FlagshipProfile{
-			Name: "Matriarch", Combat: 9, CombatDice: 2,
+			Name: "Matriarch", Capacity: 6, Combat: 9, CombatDice: 2,
 			Ability: "Fighters in this system can participate in ground combat. They are removed if they do not survive.",
 		},
 		unitOverride: func(profile UnitProfile) UnitProfile {
@@ -341,7 +355,7 @@ var Factions = map[string]Faction{
 		ID: "naaz-rokha-alliance", Name: "The Naaz-Rokha Alliance", Expansion: pok,
 		Abilities: []string{"Distant Suns explores planets twice while you have a mech there."},
 		Flagship: FlagshipProfile{
-			Name: "Visz el Vir", Combat: 9, CombatDice: 2, Modelled: true,
+			Name: "Visz el Vir", Capacity: 4, Combat: 9, CombatDice: 2, Modelled: true,
 			Ability: "Your mechs in this system roll 1 additional die during combat.",
 		},
 	},
@@ -349,7 +363,7 @@ var Factions = map[string]Faction{
 		ID: "nekro-virus", Name: "The Nekro Virus", Expansion: baseGame,
 		Abilities: []string{"Technological Singularity steals technology after winning combat."},
 		Flagship: FlagshipProfile{
-			Name: "The Alastor", Combat: 9, CombatDice: 2,
+			Name: "The Alastor", Capacity: 3, Combat: 9, CombatDice: 2,
 			Ability: "Your ground forces in this system participate in space combat.",
 		},
 	},
@@ -357,7 +371,7 @@ var Factions = map[string]Faction{
 		ID: "nomad", Name: "The Nomad", Expansion: pok,
 		Abilities: []string{"The Company keeps all three agents unlocked from the start."},
 		Flagship: FlagshipProfile{
-			Name: "Memoria", Combat: 7, CombatDice: 2, AntiFighter: 8, AntiFighterDice: 3,
+			Name: "Memoria", Capacity: 3, Combat: 7, CombatDice: 2, AntiFighter: 8, AntiFighterDice: 3,
 			Ability: "Treated as adjacent to systems that contain your mechs. Anti-Fighter Barrage 8 (×3).",
 		},
 	},
@@ -366,7 +380,7 @@ var Factions = map[string]Faction{
 		Abilities: []string{"Unrelenting applies +1 to all combat rolls."},
 		Applied:   []string{"Unrelenting adds +1 to every combat roll."},
 		Flagship: FlagshipProfile{
-			Name: "C'Morran N'orr", Combat: 6, CombatDice: 2, Modelled: true,
+			Name: "C'Morran N'orr", Capacity: 3, Combat: 6, CombatDice: 2, Modelled: true,
 			Ability: "Apply +1 to the results of your other ships' combat rolls in this system.",
 		},
 		unitOverride: func(profile UnitProfile) UnitProfile {
@@ -384,14 +398,18 @@ var Factions = map[string]Faction{
 		ID: "titans-of-ul", Name: "The Titans of Ul", Expansion: pok,
 		Abilities: []string{"Terragenesis and Awaken turn PDS units into mobile ships."},
 		Flagship: FlagshipProfile{
-			Name: "Ouranos", Combat: 7, CombatDice: 2,
+			Name: "Ouranos", Capacity: 3, Combat: 7, CombatDice: 2,
 			Ability: "Deploy: replace 1 of your PDS in an activated system with this unit.",
 		},
 		unitOverride: func(profile UnitProfile) UnitProfile {
-			// Saturn Engine II is a faction technology; Titans start with a standard cruiser.
-			if profile.Type == Cruiser && profile.Level == 2 {
+			// The Saturn Engine is a cruiser that carries: 1 at level I, where a standard
+			// cruiser carries nothing, and 2 at level II, which also gains Sustain Damage.
+			if profile.Type == Cruiser {
 				profile.Name = "Saturn Engine"
-				profile.Sustain = true
+				profile.Capacity = profile.Level
+				if profile.Level == 2 {
+					profile.Sustain = true
+				}
 			}
 			if profile.Type == PDS {
 				profile.Name = "Hel-Titan"
@@ -409,7 +427,7 @@ var Factions = map[string]Faction{
 		Abilities: []string{"Fragile applies -1 to all combat rolls.", "Brilliant re-rolls technology skips."},
 		Applied:   []string{"Fragile subtracts 1 from every combat roll."},
 		Flagship: FlagshipProfile{
-			Name: "J.N.S. Hylarim", Combat: 6, CombatDice: 2, Modelled: true,
+			Name: "J.N.S. Hylarim", Capacity: 3, Combat: 6, CombatDice: 2, Modelled: true,
 			Ability: "Each die that rolls a natural 9 or 10 produces 2 additional hits.",
 		},
 	},
@@ -417,7 +435,7 @@ var Factions = map[string]Faction{
 		ID: "vuilraith-cabal", Name: "The Vuil'Raith Cabal", Expansion: pok,
 		Abilities: []string{"Devour captures units that are destroyed in your systems."},
 		Flagship: FlagshipProfile{
-			Name: "The Terror Between", Combat: 5, CombatDice: 2, Bombardment: 5, BombardmentDice: 1,
+			Name: "The Terror Between", Capacity: 3, Combat: 5, CombatDice: 2, Bombardment: 5, BombardmentDice: 1,
 			Ability: "Capture all other non-structure units destroyed in this system, including your own.",
 		},
 	},
@@ -425,7 +443,7 @@ var Factions = map[string]Faction{
 		ID: "winnu", Name: "The Winnu", Expansion: baseGame,
 		Abilities: []string{"Blood Ties and Reclamation trade on the Mecatol Rex legacy."},
 		Flagship: FlagshipProfile{
-			Name: "Salai Sai Corian", Combat: 7, CombatDice: 1, Modelled: true,
+			Name: "Salai Sai Corian", Capacity: 3, Combat: 7, CombatDice: 1, Modelled: true,
 			Ability: "This ship rolls a number of dice equal to the number of your opponent's non-fighter ships.",
 		},
 	},
@@ -433,7 +451,7 @@ var Factions = map[string]Faction{
 		ID: "xxcha-kingdom", Name: "The Xxcha Kingdom", Expansion: baseGame,
 		Abilities: []string{"Peace Accords and Quash use diplomacy instead of dice."},
 		Flagship: FlagshipProfile{
-			Name: "Loncarra Ssodu", Combat: 7, CombatDice: 2, SpaceCannon: 5, SpaceCannonDice: 3,
+			Name: "Loncarra Ssodu", Capacity: 3, Combat: 7, CombatDice: 2, SpaceCannon: 5, SpaceCannonDice: 3,
 			Ability: "Space Cannon 5 (×3). It may fire into adjacent systems.",
 		},
 	},
@@ -441,7 +459,7 @@ var Factions = map[string]Faction{
 		ID: "yin-brotherhood", Name: "The Yin Brotherhood", Expansion: baseGame,
 		Abilities: []string{"Indoctrination and Devotion convert and sacrifice infantry."},
 		Flagship: FlagshipProfile{
-			Name: "Van Hauge", Combat: 9, CombatDice: 2,
+			Name: "Van Hauge", Capacity: 3, Combat: 9, CombatDice: 2,
 			Ability: "When this unit is destroyed, destroy all units in this system.",
 		},
 	},
@@ -449,7 +467,7 @@ var Factions = map[string]Faction{
 		ID: "yssaril-tribes", Name: "The Yssaril Tribes", Expansion: baseGame,
 		Abilities: []string{"Stall Tactics and Scheming manipulate the action card hand."},
 		Flagship: FlagshipProfile{
-			Name: "Y'sia Y'ssrila", Combat: 5, CombatDice: 2,
+			Name: "Y'sia Y'ssrila", Capacity: 3, Combat: 5, CombatDice: 2,
 			Ability: "This ship can move through systems that contain other players' ships.",
 		},
 	},

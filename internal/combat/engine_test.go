@@ -776,6 +776,258 @@ func TestTheReasonAnInvasionWasSkippedNamesTheRealCause(t *testing.T) {
 	}
 }
 
+// Capacity is a property of individual ships, not of carriers. Every value here comes
+// from the unit's own profile, so a fleet with no carrier at all can still carry.
+func TestCapacityComesFromEveryShipThatHasIt(t *testing.T) {
+	plain := Force{Upgrades: map[UnitType]bool{}}
+	upgraded := Force{Upgrades: map[UnitType]bool{Cruiser: true, Carrier: true, Dreadnought: true}}
+
+	tests := []struct {
+		name  string
+		force Force
+		unit  UnitType
+		want  int
+	}{
+		{"a fighter carries nothing", plain, Fighter, 0},
+		{"a destroyer carries nothing", plain, Destroyer, 0},
+		{"a cruiser carries nothing until it is upgraded", plain, Cruiser, 0},
+		{"an upgraded cruiser carries one", upgraded, Cruiser, 1},
+		{"a carrier carries four", plain, Carrier, 4},
+		{"an upgraded carrier carries six", upgraded, Carrier, 6},
+		{"a dreadnought carries one", plain, Dreadnought, 1},
+		{"the dreadnought upgrade does not add capacity", upgraded, Dreadnought, 1},
+		{"a war sun carries six", plain, WarSun, 6},
+		{"ground forces carry nothing", plain, Infantry, 0},
+		{"a structure carries nothing", plain, PDS, 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := Profile(test.force, test.unit).Capacity; got != test.want {
+				t.Errorf("capacity = %d, want %d", got, test.want)
+			}
+		})
+	}
+}
+
+// Every flagship carries. Leaving one at zero would silently strand a fleet built
+// around it, so all 25 are checked rather than a sample.
+func TestEveryFlagshipHasCapacity(t *testing.T) {
+	exceptions := map[string]int{
+		"arborec": 5, "federation-of-sol": 12, "l1z1x-mindnet": 5,
+		"naalu-collective": 6, "naaz-rokha-alliance": 4, "council-keleres": 6,
+	}
+	for id := range Factions {
+		force := Force{Faction: id, Upgrades: map[UnitType]bool{}}
+		profile := Profile(force, Flagship)
+		want, ok := exceptions[id]
+		if !ok {
+			want = 3
+		}
+		if profile.Capacity != want {
+			t.Errorf("%s flagship %q capacity = %d, want %d", id, profile.Name, profile.Capacity, want)
+		}
+	}
+}
+
+// A fleet without a single carrier still carries, which is the whole point of the fix.
+func TestAFleetWithNoCarrierStillCarries(t *testing.T) {
+	battle := Battle{
+		// Two dreadnoughts carry one each, so both infantry have room.
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Dreadnought: 2, Infantry: 2}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 1}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.AttackerUnits[Infantry] == 0 {
+		t.Fatal("dreadnought capacity was ignored and the troops were removed")
+	}
+	if hasPhaseContaining(result, "Capacity") {
+		t.Error("a fleet inside its capacity should not trigger a capacity phase")
+	}
+}
+
+// Losing the ship that was carrying the troops strands them even though other ships
+// survive. This is the case the old whole-fleet-destroyed check could not see.
+func TestLosingTheOnlyShipWithCapacityStrandsTheTroops(t *testing.T) {
+	battle := Battle{
+		// Destroyers carry nothing, so the carrier is the only room in the fleet and
+		// the casualty override makes sure it is what goes.
+		Attacker: Force{
+			Name:          "Attacker",
+			Units:         map[UnitType]int{Carrier: 1, Destroyer: 3, Infantry: 4},
+			CasualtyOrder: []UnitType{Carrier},
+		},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Cruiser: 2}},
+		Invade:   true,
+	}
+
+	stranded := 0
+	for seed := int64(1); seed <= 200; seed++ {
+		result, err := Resolve(battle, rand.New(rand.NewSource(seed)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.SpaceWinner != "Attacker" || result.AttackerUnits[Carrier] > 0 {
+			continue
+		}
+		stranded++
+		if result.AttackerUnits[Infantry] != 0 {
+			t.Fatalf("seed %d: %d infantry survived with no capacity to hold them",
+				seed, result.AttackerUnits[Infantry])
+		}
+		if !hasPhaseContaining(result, "Capacity") {
+			t.Fatalf("seed %d: troops were stranded without a capacity phase", seed)
+		}
+		if hasPhaseContaining(result, "Commit Ground Forces") {
+			t.Fatalf("seed %d: stranded troops were still committed to a planet", seed)
+		}
+	}
+	if stranded == 0 {
+		t.Fatal("no seed destroyed the carrier while the attacker held the space area")
+	}
+}
+
+// Capacity is one shared pool, so fighters and ground forces compete for the same room.
+func TestFightersAndGroundForcesShareTheSamePool(t *testing.T) {
+	battle := Battle{
+		// One carrier carries 4, but 3 fighters and 3 infantry want 6 places.
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Carrier: 1, Fighter: 3, Infantry: 3}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 1}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	phase := phaseNamed(t, result, "Capacity")
+	removed := phase.Attacker.Damage.Destroyed[Fighter] + phase.Attacker.Damage.Destroyed[Infantry]
+	if removed != 2 {
+		t.Fatalf("removed %d units, want 2 over a capacity of 4", removed)
+	}
+	if left := result.AttackerUnits[Fighter] + result.AttackerUnits[Infantry]; left != 4 {
+		t.Fatalf("%d units left aboard, want exactly the capacity of 4", left)
+	}
+	if !strings.Contains(phase.Description, "only 4 capacity") {
+		t.Errorf("description = %q, want it to name the shortfall", phase.Description)
+	}
+}
+
+// A fighter and an infantry share the cheapest casualty rank, and units are held in a
+// map, so without a fixed tiebreak the same battle would resolve differently run to run.
+// This only became reachable once capacity put both in the same pool.
+func TestTiedCasualtyRanksResolveTheSameWayEveryTime(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Carrier: 1, Fighter: 3, Infantry: 3}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 1}},
+	}
+
+	first, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 50; attempt++ {
+		again, err := Resolve(battle, rand.New(rand.NewSource(4)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again.AttackerUnits[Fighter] != first.AttackerUnits[Fighter] ||
+			again.AttackerUnits[Infantry] != first.AttackerUnits[Infantry] {
+			t.Fatalf("attempt %d removed %d fighters/%d infantry, first run removed %d/%d",
+				attempt, again.AttackerUnits[Fighter], again.AttackerUnits[Infantry],
+				first.AttackerUnits[Fighter], first.AttackerUnits[Infantry])
+		}
+	}
+}
+
+// The owning player chooses what to drop, so the casualty priority decides it.
+func TestTheCasualtyOrderChoosesWhatCapacityRemoves(t *testing.T) {
+	fleet := func(order []UnitType) Force {
+		return Force{
+			Name:          "Attacker",
+			Units:         map[UnitType]int{Carrier: 1, Fighter: 3, Infantry: 3},
+			CasualtyOrder: order,
+		}
+	}
+
+	// By default the cheapest go first, and a fighter ranks at or below infantry.
+	byDefault, err := Resolve(Battle{Attacker: fleet(nil), Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 1}}}, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byDefault.AttackerUnits[Infantry] != 3 {
+		t.Errorf("infantry = %d, want the 3 kept by default", byDefault.AttackerUnits[Infantry])
+	}
+
+	// Asking to lose infantry first has to reverse that.
+	overridden, err := Resolve(
+		Battle{Attacker: fleet([]UnitType{Infantry}), Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 1}}},
+		rand.New(rand.NewSource(4)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overridden.AttackerUnits[Infantry] != 1 {
+		t.Errorf("infantry = %d, want 1 after losing 2 to the override", overridden.AttackerUnits[Infantry])
+	}
+	if overridden.AttackerUnits[Fighter] != 3 {
+		t.Errorf("fighters = %d, want all 3 protected by the override", overridden.AttackerUnits[Fighter])
+	}
+}
+
+// Ground forces on a planet are exempt, but the fighters overhead are not.
+func TestAGarrisonIsExemptButItsFightersAreNot(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{WarSun: 3}},
+		// The defender holds the planet, so only its 2 fighters need room and it has none.
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Fighter: 2, Infantry: 5}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DefenderUnits[Infantry] != 5 {
+		t.Errorf("garrison = %d, want all 5 exempt on the planet", result.DefenderUnits[Infantry])
+	}
+	if result.DefenderUnits[Fighter] != 0 {
+		t.Errorf("fighters = %d, want 0: nothing was left to carry them", result.DefenderUnits[Fighter])
+	}
+}
+
+// The four faction ships that carry a different amount from the unit they replace.
+func TestFactionShipsWithNonStandardCapacity(t *testing.T) {
+	tests := []struct {
+		faction  string
+		unit     UnitType
+		upgraded bool
+		want     int
+	}{
+		{"federation-of-sol", Carrier, false, 6},
+		{"federation-of-sol", Carrier, true, 8},
+		{"titans-of-ul", Cruiser, false, 1},
+		{"titans-of-ul", Cruiser, true, 2},
+		{"argent-flight", Destroyer, false, 1},
+		{"argent-flight", Destroyer, true, 1},
+		{"l1z1x-mindnet", Dreadnought, false, 2},
+		{"l1z1x-mindnet", Dreadnought, true, 2},
+		// Units that keep the capacity of what they replace.
+		{"sardakk-norr", Dreadnought, false, 1},
+		{"embers-of-muaat", WarSun, false, 6},
+		{"naalu-collective", Fighter, false, 0},
+	}
+	for _, test := range tests {
+		force := Force{Faction: test.faction, Upgrades: map[UnitType]bool{test.unit: test.upgraded}}
+		profile := Profile(force, test.unit)
+		if profile.Capacity != test.want {
+			t.Errorf("%s %s capacity = %d, want %d", test.faction, profile.Name, profile.Capacity, test.want)
+		}
+	}
+}
+
 func TestADestroyedFleetTakesItsGroundForcesWithIt(t *testing.T) {
 	// The attacker brings troops it cannot land, and loses the fleet carrying them.
 	battle := Battle{
@@ -801,7 +1053,7 @@ func TestADestroyedFleetTakesItsGroundForcesWithIt(t *testing.T) {
 	if phase.Attacker.Damage.Destroyed[Infantry] != 4 {
 		t.Fatalf("capacity phase destroyed %d infantry, want 4", phase.Attacker.Damage.Destroyed[Infantry])
 	}
-	if !strings.Contains(phase.Description, "no capacity of their own") {
+	if !strings.Contains(phase.Description, "no ships left with capacity") {
 		t.Fatalf("description = %q, want it to explain the capacity rule", phase.Description)
 	}
 }
@@ -1027,24 +1279,58 @@ func TestFactionUniqueUnitProfiles(t *testing.T) {
 		sustain  bool
 		check    func(*testing.T, UnitProfile)
 	}{
-		// Advanced Carrier II is a technology, so Sol starts with a plain carrier.
-		{faction: "federation-of-sol", unit: Carrier, name: "Carrier", combat: 9, sustain: false},
-		{faction: "federation-of-sol", unit: Carrier, upgraded: true, name: "Advanced Carrier", combat: 9, sustain: true},
+		// The Advanced Carrier is on Sol's faction sheet at both levels: it fights like a
+		// standard carrier and is told apart by capacity alone until the II upgrade.
+		{faction: "federation-of-sol", unit: Carrier, name: "Advanced Carrier", combat: 9, sustain: false,
+			check: func(t *testing.T, profile UnitProfile) {
+				if profile.Capacity != 6 {
+					t.Errorf("Advanced Carrier I capacity = %d, want 6", profile.Capacity)
+				}
+			}},
+		{faction: "federation-of-sol", unit: Carrier, upgraded: true, name: "Advanced Carrier", combat: 9, sustain: true,
+			check: func(t *testing.T, profile UnitProfile) {
+				if profile.Capacity != 8 {
+					t.Errorf("Advanced Carrier II capacity = %d, want 8", profile.Capacity)
+				}
+			}},
 		{faction: "federation-of-sol", unit: Infantry, name: "Spec Ops", combat: 7},
 		{faction: "federation-of-sol", unit: Infantry, upgraded: true, name: "Spec Ops", combat: 6},
 
-		// Super-Dreadnought II fights and bombards one better; the level I unit is standard.
-		{faction: "l1z1x-mindnet", unit: Dreadnought, name: "Dreadnought", combat: 5, sustain: true},
+		// The Super-Dreadnought carries 2 where a standard dreadnought carries 1, at both
+		// levels; only the level II technology fights and bombards better.
+		{faction: "l1z1x-mindnet", unit: Dreadnought, name: "Super-Dreadnought", combat: 5, sustain: true,
+			check: func(t *testing.T, profile UnitProfile) {
+				if profile.Capacity != 2 {
+					t.Errorf("Super-Dreadnought I capacity = %d, want 2", profile.Capacity)
+				}
+				if profile.Bombardment != 5 {
+					t.Errorf("Super-Dreadnought I bombardment = %d+, want the standard 5+", profile.Bombardment)
+				}
+			}},
 		{faction: "l1z1x-mindnet", unit: Dreadnought, upgraded: true, name: "Super-Dreadnought", combat: 4, sustain: true,
 			check: func(t *testing.T, p UnitProfile) {
 				if p.Bombardment != 4 || p.BombardmentDice != 1 {
 					t.Errorf("Super-Dreadnought II bombardment = %d+ x%d, want 4+ x1", p.Bombardment, p.BombardmentDice)
 				}
+				if p.Capacity != 2 {
+					t.Errorf("Super-Dreadnought II capacity = %d, want 2", p.Capacity)
+				}
 			}},
 
-		// Saturn Engine II is a technology; the Titans' starting cruiser is standard.
-		{faction: "titans-of-ul", unit: Cruiser, name: "Cruiser", combat: 7, sustain: false},
-		{faction: "titans-of-ul", unit: Cruiser, upgraded: true, name: "Saturn Engine", combat: 6, sustain: true},
+		// The Saturn Engine carries where a standard cruiser cannot: 1 at level I, where a
+		// standard Cruiser I carries nothing, and 2 at level II.
+		{faction: "titans-of-ul", unit: Cruiser, name: "Saturn Engine", combat: 7, sustain: false,
+			check: func(t *testing.T, profile UnitProfile) {
+				if profile.Capacity != 1 {
+					t.Errorf("Saturn Engine I capacity = %d, want 1", profile.Capacity)
+				}
+			}},
+		{faction: "titans-of-ul", unit: Cruiser, upgraded: true, name: "Saturn Engine", combat: 6, sustain: true,
+			check: func(t *testing.T, profile UnitProfile) {
+				if profile.Capacity != 2 {
+					t.Errorf("Saturn Engine II capacity = %d, want 2", profile.Capacity)
+				}
+			}},
 		{faction: "titans-of-ul", unit: PDS, name: "Hel-Titan", combat: 7, sustain: true,
 			check: func(t *testing.T, p UnitProfile) {
 				if !p.GroundForce {
@@ -1226,7 +1512,7 @@ func TestMultiDiceUnitsKeepTheirDiceTogether(t *testing.T) {
 // rolled which number.
 func TestGroundForcesAreNumberedPerUnit(t *testing.T) {
 	battle := Battle{
-		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 2, Infantry: 3}},
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Carrier: 1, Cruiser: 2, Infantry: 3}},
 		Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 2}},
 		Invade:   true,
 	}

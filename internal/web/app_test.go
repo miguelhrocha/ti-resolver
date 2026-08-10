@@ -289,6 +289,9 @@ func TestResolveHonoursTheCasualtyOverride(t *testing.T) {
 		"defender_name":    {"Defender"},
 		"defender_fighter": {"3"},
 		"defender_cruiser": {"3"},
+		// Fighters occupy capacity, so without a carrier they would be removed after
+		// space combat and this would stop testing the casualty override.
+		"defender_carrier": {"1"},
 	}
 	protectFighters := url.Values{}
 	for key, value := range base {
@@ -622,10 +625,14 @@ func TestUnitRowsFollowTheSelectedFaction(t *testing.T) {
 			},
 		},
 		{
-			name:   "an upgrade only unit keeps its standard name at level I",
-			query:  "prefix=defender&defender_faction=titans-of-ul",
-			want:   []string{"Upgrade to Saturn Engine II", "Hel-Titan"},
-			absent: []string{"<strong>Saturn Engine"},
+			// The Saturn Engine is a faction unit at both levels: it matches a standard
+			// cruiser in combat and is told apart by carrying where a cruiser cannot.
+			name:  "a faction unit that differs only in capacity is still named and shown",
+			query: "prefix=defender&defender_faction=titans-of-ul",
+			want: []string{
+				"<strong>Saturn Engine", "Upgrade to Saturn Engine II", "Hel-Titan",
+				"Capacity 1", "Capacity 2",
+			},
 		},
 		{
 			name:  "counts and upgrades already entered survive the redraw",
@@ -996,7 +1003,9 @@ func TestAPhaseThatRolledCarriesItsScoreOnTheSummary(t *testing.T) {
 func TestASplitResultMarksEachArena(t *testing.T) {
 	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
 		"attacker_cruiser":  {"6"},
+		"attacker_carrier":  {"1"},
 		"attacker_infantry": {"1"},
+		"defender_carrier":  {"1"},
 		"defender_fighter":  {"1"},
 		"defender_infantry": {"6"},
 		"defender_faction":  {"sardakk-norr"},
@@ -1078,7 +1087,7 @@ func TestStrandedGroundForcesAreExplainedInTheLog(t *testing.T) {
 
 	for _, want := range []string{
 		"After space combat · Capacity",
-		"no capacity of their own",
+		"no ships left with capacity",
 		"4 Infantry destroyed",
 	} {
 		if !strings.Contains(body, want) {

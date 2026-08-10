@@ -308,7 +308,7 @@
     <span class="unit-text">
       {{if and (eq .Unit "flagship") (not .Unique)}}
         <strong>{{genericFlagship}}</strong>
-        <span class="stats"><span class="stat">2× combat 7+</span><span class="stat sustain">Sustain Damage</span></span>
+        <span class="stats"><span class="stat">2× combat 7+</span><span class="stat capacity">Capacity 3</span><span class="stat sustain">Sustain Damage</span></span>
       {{else}}
         <strong>{{.Profile.Name}}{{if .Profile.CanUpgrade}} <span class="mk">I</span>{{end}}{{if .Unique}} <span class="mk unique-mk" title="Faction specific unit">unique</span>{{end}}</strong>
         <span class="stats">
@@ -316,6 +316,7 @@
           {{if .Profile.AntiFighter}}<span class="stat">AFB {{.Profile.AntiFighter}}+ ×{{.Profile.AntiFighterDice}}</span>{{end}}
           {{if .Profile.SpaceCannon}}<span class="stat">Space Cannon {{.Profile.SpaceCannon}}+</span>{{end}}
           {{if .Profile.Bombardment}}<span class="stat">Bombardment {{.Profile.Bombardment}}+ ×{{.Profile.BombardmentDice}}</span>{{end}}
+          {{if .Profile.Capacity}}<span class="stat capacity">Capacity {{.Profile.Capacity}}</span>{{end}}
           {{if .Profile.Sustain}}<span class="stat sustain">Sustain Damage</span>{{end}}
         </span>
       {{end}}
@@ -341,6 +342,7 @@
           {{if .UpgradeProfile.AntiFighter}}<span class="stat">AFB {{.UpgradeProfile.AntiFighter}}+ ×{{.UpgradeProfile.AntiFighterDice}}</span>{{end}}
           {{if .UpgradeProfile.SpaceCannon}}<span class="stat">Space Cannon {{.UpgradeProfile.SpaceCannon}}+</span>{{end}}
           {{if .UpgradeProfile.Bombardment}}<span class="stat">Bombardment {{.UpgradeProfile.Bombardment}}+ ×{{.UpgradeProfile.BombardmentDice}}</span>{{end}}
+          {{if .UpgradeProfile.Capacity}}<span class="stat capacity">Capacity {{.UpgradeProfile.Capacity}}</span>{{end}}
           {{if .UpgradeProfile.Sustain}}<span class="stat sustain">Sustain Damage</span>{{end}}
         </span>
       </span>

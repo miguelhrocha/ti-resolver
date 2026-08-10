@@ -552,6 +552,10 @@ img.glyph, img.unit-art, img.unit-chip { object-fit: contain; }
 .stat + .stat::before { content: "·"; margin-right: .45rem; color: var(--line); }
 .stat.sustain { color: var(--green); }
 
+/* Capacity decides which fighters and ground forces survive the fleet that carried
+   them, so it is worth spotting before a battle is resolved rather than after. */
+.stat.capacity { color: var(--cyan); }
+
 /* iOS never draws spinners on a number input, so the fleet is counted with buttons that
    work on every device. The native spinners are hidden to avoid two sets of controls. */
 .stepper {

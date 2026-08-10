@@ -138,13 +138,26 @@ A side that is wiped out during the round it announced simply dies: there is not
 
 ### Ground forces and capacity
 
-Ground forces have no capacity of their own: they ride in the space area aboard ships. Once space combat is over the resolver runs a capacity check, and if a side lost every ship it brought, the Infantry and Mechs it was transporting are destroyed with the fleet. The battle log records this as its own **After space combat · Capacity** window, so those losses are attributed rather than appearing from nowhere.
+Fighters and ground forces have no capacity of their own: they ride in the space area aboard other ships. Capacity is a **single shared pool** — one fighter and one infantry each take one place — and it is counted from every surviving ship, not just carriers. A Cruiser II carries 1, a Dreadnought 1, a War Sun 6, and every flagship carries between 3 and 12. Four faction ships carry a different amount from the unit they replace:
+
+| Faction | Unit | Replaces | Standard | Faction |
+| --- | --- | --- | --- | --- |
+| Federation of Sol | Advanced Carrier I / II | Carrier | 4 / 6 | **6 / 8** |
+| Titans of Ul | Saturn Engine I / II | Cruiser | 0 / 1 | **1 / 2** |
+| Argent Flight | Strike Wing Alpha I / II | Destroyer | 0 / 0 | **1 / 1** |
+| L1Z1X Mindnet | Super-Dreadnought I / II | Dreadnought | 1 / 1 | **2 / 2** |
+
+Each unit's capacity is shown on its row in the fleet builder, so the numbers can be checked before a battle is resolved.
+
+Fighters and ground forces do **not** count against capacity during combat, and the check is made *after* the space winner is decided — so a side can win a space combat with units it then has to remove. The resolver follows that timing exactly: the check runs immediately after the space winner is known, and the battle log records it as its own **After space combat · Capacity** window naming the shortfall, so those losses are attributed rather than appearing from nowhere. Because the owning player chooses what to drop, the removal follows that side's casualty priority, and the drag-and-drop order applies to it.
+
+This is what strands troops when the ship carrying them dies. Losing your only carrier while three destroyers survive leaves nothing to hold the infantry, even though the fleet won.
 
 Three cases are deliberately left alone:
 
-- **Defending garrisons.** Defending ground forces stand on the planet rather than in the space area whenever a planet is in play: an invasion, a Planetary Shield, or a defending PDS. Losing the defending fleet then leaves the garrison intact and the invasion still has to be fought.
+- **Defending garrisons.** Defending ground forces stand on the planet rather than in the space area whenever a planet is in play: an invasion, a Planetary Shield, or a defending PDS. Ground forces on planets never count against capacity, so losing the defending fleet leaves the garrison intact and the invasion still has to be fought. That side's *fighters* are still subject to the check.
 - **Retreats.** Withdrawn ships carry their troops out of the system, so a retreating side keeps its ground forces and they never count as losses.
-- **Sides that brought no ships.** Nothing was transporting them, so nothing strands them.
+- **Sides that brought no ships.** Nothing was ever transporting them, so they are standing on a planet and nothing strands them.
 
 The Titans of Ul's Hel-Titan counts as a ground force and as a structure. Structures are built on a planet, so it is never stranded.
 

@@ -104,7 +104,7 @@ func notesFor(battle Battle, result Result) []string {
 	notes := []string{
 		"Level I unit profiles are used unless that unit's upgrade technology is selected.",
 		"Technologies and faction abilities are used at every valid timing window.",
-		"Ground forces ride in the space area, so destroying every one of a side's ships also destroys the troops it was carrying. Defending ground forces garrison the planet instead whenever an invasion, a Planetary Shield, or a defending PDS puts one in play.",
+		"Fighters and ground forces ride in the space area and share one pool of capacity, counted from every surviving ship rather than carriers alone. Anything a side can no longer carry once space combat ends is removed. Defending ground forces garrison the planet instead whenever an invasion, a Planetary Shield, or a defending PDS puts one in play, and ground forces on a planet never count against capacity.",
 	}
 	switch {
 	case result.Retreated != "":
@@ -276,9 +276,10 @@ func withdraw(side *sideState) int {
 	return withdrawn
 }
 
-// resolveCapacity settles what happens to the ground forces left in the space area once
-// space combat is over. Ground forces have no capacity of their own, so a fleet that is
-// wiped out takes every troop it was transporting down with it.
+// resolveCapacity enforces the capacity limit once space combat is over. Fighters and
+// ground forces do not count against capacity *during* combat, and the check is made
+// after the winner is known, so a side can win a space combat with units it then has to
+// remove. That is why this runs immediately after the space winner is decided.
 func resolveCapacity(result *Result, attacker, defender *sideState, battle Battle) {
 	attackerDamage, attackerNote := capacityLosses(attacker, result.Retreated == attacker.force.Name, false)
 	defenderDamage, defenderNote := capacityLosses(defender, result.Retreated == defender.force.Name, battle.DefenderHoldsPlanet())
@@ -294,39 +295,132 @@ func resolveCapacity(result *Result, attacker, defender *sideState, battle Battl
 	})
 }
 
-// capacityLosses destroys the ground forces a side can no longer carry and explains the
-// outcome. It only speaks when that side's fleet was destroyed: a side that never had
-// ships was never transporting anything, and a side that retreated carried its troops
-// out of the system aboard the withdrawing ships.
-func capacityLosses(side *sideState, retreated, garrisoned bool) (Damage, string) {
-	damage := newDamage()
-	carried := countRole(*side, isCarriedGroundForce)
-	fleetDestroyed := countRole(*side, isShip) == 0 && countUnits(side.force.Units, isShip, side.force) > 0
-	if carried == 0 || !fleetDestroyed {
-		return damage, ""
+// fleetCapacity totals what a side's surviving ships can carry. Capacity is a property of
+// individual ships rather than of carriers alone: an upgraded cruiser, a dreadnought, a
+// war sun and every flagship all carry, as do faction ships such as the Argent Flight's
+// Strike Wing Alpha. Reading it from the profiles means those are all counted without
+// naming any unit here.
+func fleetCapacity(side sideState) int {
+	total := 0
+	for unit, count := range side.units {
+		if count <= 0 {
+			continue
+		}
+		profile := Profile(side.force, unit)
+		if profile.Ship {
+			total += profile.Capacity * count
+		}
 	}
-	if retreated {
-		return damage, fmt.Sprintf("%s withdrew its fleet, so the %s aboard leave the system with it.",
-			side.force.Name, groundForceCount(carried))
-	}
-	if garrisoned {
-		return damage, fmt.Sprintf("%s has no ships left, but its %s garrison the planet rather than the space area, so they hold.",
-			side.force.Name, groundForceCount(carried))
-	}
-	for _, unit := range sortedUnitTypes(side.force, side.units, isCarriedGroundForce) {
-		damage.Destroyed[unit] += side.units[unit]
-		side.units[unit] = 0
-		side.damaged[unit] = 0
-	}
-	return damage, fmt.Sprintf("%s lost every ship in the system. Ground forces have no capacity of their own, so the %s it was transporting are destroyed with the fleet.",
-		side.force.Name, groundForceCount(carried))
+	return total
 }
 
-func groundForceCount(count int) string {
-	if count == 1 {
-		return "1 ground force"
+// isCarried reports whether a unit occupies capacity. Capacity is one shared pool for
+// fighters and ground forces alike, so both compete for the same room.
+func isCarried(profile UnitProfile) bool {
+	return profile.Type == Fighter || isCarriedGroundForce(profile)
+}
+
+// capacityLosses removes whatever a side can no longer carry and explains the outcome.
+//
+// A side that retreated took its ships, and everything aboard them, out of the system. A
+// defender holding a planet has its ground forces standing on the surface rather than in
+// the space area, and ground forces on planets never count against capacity, so only its
+// fighters are at risk there.
+func capacityLosses(side *sideState, retreated, garrisoned bool) (Damage, string) {
+	damage := newDamage()
+	if retreated {
+		carried := countRole(*side, isCarried)
+		if carried == 0 {
+			return damage, ""
+		}
+		return damage, fmt.Sprintf("%s withdrew its fleet, so the %s aboard leave the system with it.",
+			side.force.Name, carriedCount(carried))
 	}
-	return fmt.Sprintf("%d ground forces", count)
+
+	// A side that brought no ships never had anything in the space area: its ground
+	// forces are standing on a planet, and ground forces on planets are exempt.
+	if countUnits(side.force.Units, isShip, side.force) == 0 {
+		return damage, ""
+	}
+
+	eligible := isCarried
+	if garrisoned {
+		// The garrison is on the planet, so only fighters are competing for room.
+		eligible = func(profile UnitProfile) bool { return profile.Type == Fighter }
+	}
+
+	capacity := fleetCapacity(*side)
+	carried := countRole(*side, eligible)
+	excess := carried - capacity
+	if excess <= 0 {
+		// Losing the whole fleet while the garrison lives through it is worth saying out
+		// loud, because otherwise the troops look like they survived by accident.
+		if garrisoned && countRole(*side, isShip) == 0 && countRole(*side, isCarriedGroundForce) > 0 {
+			return damage, fmt.Sprintf("%s has no ships left, but its ground forces garrison the planet rather than the space area, so they do not count against capacity and hold.",
+				side.force.Name)
+		}
+		return damage, ""
+	}
+
+	// The owning player chooses what to drop, so the side's casualty priority decides.
+	removed := map[UnitType]int{}
+	for _, unit := range casualtyOrder(*side, hitOptions{eligible: eligible}) {
+		if excess <= 0 {
+			break
+		}
+		take := side.units[unit]
+		if take > excess {
+			take = excess
+		}
+		damage.Destroyed[unit] += take
+		removed[unit] += take
+		side.units[unit] -= take
+		if side.damaged[unit] > side.units[unit] {
+			side.damaged[unit] = side.units[unit]
+		}
+		excess -= take
+	}
+
+	return damage, capacityNote(*side, capacity, carried, removed, garrisoned)
+}
+
+// capacityNote explains a capacity removal in the battle log, naming the shortfall so the
+// numbers can be checked rather than taken on trust.
+func capacityNote(side sideState, capacity, carried int, removed map[UnitType]int, garrisoned bool) string {
+	parts := make([]string, 0, len(removed))
+	for _, unit := range UnitOrder {
+		if removed[unit] > 0 {
+			parts = append(parts, pluralUnit(Profile(side.force, unit).Name, removed[unit]))
+		}
+	}
+	list := strings.Join(parts, " and ")
+
+	if capacity == 0 {
+		return fmt.Sprintf("%s has no ships left with capacity, so the %s it was carrying are removed: %s.",
+			side.force.Name, carriedCount(carried), list)
+	}
+	note := fmt.Sprintf("%s was left carrying %d with only %d capacity, so %s are removed.",
+		side.force.Name, carried, capacity, list)
+	if garrisoned {
+		note += " Ground forces on the planet do not count against capacity."
+	}
+	return note
+}
+
+// pluralUnit counts a unit by name. Unit names are ordinary nouns, including the faction
+// ones ("Spec Ops" is already plural), so only a trailing "s" is needed.
+func pluralUnit(name string, count int) string {
+	if count == 1 || strings.HasSuffix(name, "s") {
+		return fmt.Sprintf("%d %s", count, name)
+	}
+	return fmt.Sprintf("%d %ss", count, name)
+}
+
+func carriedCount(count int) string {
+	if count == 1 {
+		return "1 unit"
+	}
+	return fmt.Sprintf("%d units", count)
 }
 
 func resolveStartOfSpaceCombat(result *Result, attacker, defender *sideState, rng roller) {

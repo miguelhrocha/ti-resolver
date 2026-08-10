@@ -16,7 +16,7 @@
   <meta name="htmx-config" content='{"includeIndicatorStyles":false,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true}]}'>
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/vendor/htmx.min.js" defer></script>
-  <script src="/static/vendor/_hyperscript.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
 </head>
 <body>
   {{template "sprite"}}
@@ -76,17 +76,7 @@
       </div>
     </form>
 
-    <section id="battle-result" aria-live="polite"
-             _="on click
-                  set clicked to the target of the event
-                  set replay to clicked.closest('.seed-replay')
-                  if replay is not null
-                    set the value of #seed to the @data-seed of replay
-                    set the textContent of replay to 'Seed loaded'
-                    go to the top of #seed smoothly
-                    wait 2s
-                    set the textContent of replay to 'Replay this battle'
-                  end">
+    <section id="battle-result" aria-live="polite">
       <div class="empty-state">
         <svg class="empty-mark" aria-hidden="true"><use href="#u-cruiser"></use></svg>
         <p>The complete combat and invasion log will appear here.</p>
@@ -113,45 +103,7 @@
 {{end}}
 
 {{define "force"}}
-<fieldset class="fleet panel" data-side="{{.Prefix}}"
-          _="on load or input or tally
-               set ships to 0
-               set ground to 0
-               for box in <input.count/> in me
-                 set amount to box.value as Int
-                 set row to box.closest('.unit')
-                 if amount > 0
-                   add .active to row
-                   if the @data-group of box is 'ship'
-                     set ships to ships + amount
-                   else
-                     set ground to ground + amount
-                   end
-                 else
-                   remove .active from row
-                 end
-               end
-               set #{{.Prefix}}-tally-ships.textContent to ships
-               set #{{.Prefix}}-tally-ground.textContent to ground
-             on click
-               -- Delegated from the fieldset because the rows themselves are replaced
-               -- whenever the faction changes.
-               set stepped to (the target of the event).closest('.step')
-               if stepped is not null
-                 set field to stepped.parentElement.querySelector('input.count')
-                 if field.value is '' set field.value to '0' end
-                 set amount to (field.value as Int) + ((the @data-step of stepped) as Int)
-                 if amount < 0 set amount to 0 end
-                 if amount > 99 set amount to 99 end
-                 set field.value to amount
-                 send tally to me
-               end
-             on focusin
-               -- A field still showing 0 should be replaced by whatever is typed next.
-               set field to the target of the event
-               if field matches .count and field.value is '0'
-                 call field.select()
-               end">
+<fieldset class="fleet panel" data-side="{{.Prefix}}">
   <legend class="sr-only">{{.Label}}</legend>
 
   <header class="fleet-head">
@@ -177,33 +129,14 @@
 
     <div class="field">
       <span class="field-label">Faction</span>
-      <div class="combo" id="{{.Prefix}}-combo"
-           _="on click elsewhere send dismiss to me
-              on dismiss
-                remove .open from me
-                set @aria-expanded of the first <.combo-trigger/> in me to 'false'
-              on click
-                set option to (the target of the event).closest('.combo-option')
-                if option is not null
-                  send factionchange to #{{.Prefix}}-faction-value
-                end">
+      <div class="combo" id="{{.Prefix}}-combo" data-prefix="{{.Prefix}}">
         <input type="hidden" id="{{.Prefix}}-faction-value" name="{{.Prefix}}_faction" value=""
                hx-get="/battle/units?prefix={{.Prefix}}"
                hx-trigger="factionchange"
                hx-target="#{{.Prefix}}-units"
                hx-swap="innerHTML"
                hx-include="closest fieldset">
-        <button type="button" class="control combo-trigger" aria-haspopup="listbox" aria-expanded="false"
-                _="on click
-                     if #{{.Prefix}}-combo matches .open
-                       send dismiss to #{{.Prefix}}-combo
-                     else
-                       add .open to #{{.Prefix}}-combo
-                       set @aria-expanded of me to 'true'
-                       set #{{.Prefix}}-faction-search.value to ''
-                       send search to #{{.Prefix}}-faction-search
-                       call #{{.Prefix}}-faction-search.focus()
-                     end">
+        <button type="button" class="control combo-trigger" aria-haspopup="listbox" aria-expanded="false">
           <img class="glyph glyph-img hidden" id="{{.Prefix}}-faction-img" alt="">
           <svg class="glyph glyph-svg" id="{{.Prefix}}-faction-svg" aria-hidden="true"><use id="{{.Prefix}}-faction-glyph" href="#f-generic"></use></svg>
           <span class="combo-label" id="{{.Prefix}}-faction-label">No faction</span>
@@ -213,48 +146,13 @@
         <div class="combo-menu" role="listbox">
           <div class="combo-search">
             <input type="search" id="{{.Prefix}}-faction-search" placeholder="Search factions or flagships" autocomplete="off"
-                   aria-label="Search factions"
-                   _="on input or search
-                        set query to my value.toLowerCase().trim()
-                        set visible to 0
-                        for option in <button.combo-option/> in #{{.Prefix}}-combo
-                          set haystack to the @data-search of option
-                          if haystack.includes(query)
-                            remove .hidden from option
-                            increment visible
-                          else
-                            add .hidden to option
-                          end
-                        end
-                        if visible is 0
-                          remove .hidden from #{{.Prefix}}-faction-empty
-                        else
-                          add .hidden to #{{.Prefix}}-faction-empty
-                        end
-                      on keydown[key is 'Enter']
-                        halt the event
-                      on keydown[key is 'Escape']
-                        send dismiss to #{{.Prefix}}-combo
-                        call #{{.Prefix}}-combo.querySelector('.combo-trigger').focus()">
+                   aria-label="Search factions">
           </div>
 
           {{$noFactionIcon := factionIcon "generic"}}
           <button type="button" class="combo-option" data-label="No faction" data-value="" data-icon="#f-generic"
                   data-img="{{$noFactionIcon}}" data-search="no faction generic"
-                  data-flagship="{{genericFlagship}}" data-flagship-stats="Combat 7+ ×2 · Sustain Damage"
-                  _="on click
-                       set #{{.Prefix}}-faction-value.value to my @data-value
-                       set #{{.Prefix}}-faction-label.textContent to my @data-label
-                       set the @href of #{{.Prefix}}-faction-glyph to my @data-icon
-                       if my @data-img is ''
-                         add .hidden to #{{.Prefix}}-faction-img
-                         remove .hidden from #{{.Prefix}}-faction-svg
-                       else
-                         set the @src of #{{.Prefix}}-faction-img to my @data-img
-                         remove .hidden from #{{.Prefix}}-faction-img
-                         add .hidden to #{{.Prefix}}-faction-svg
-                       end
-                       send dismiss to #{{.Prefix}}-combo">
+                  data-flagship="{{genericFlagship}}" data-flagship-stats="Combat 7+ ×2 · Sustain Damage">
             {{if $noFactionIcon}}
               <img class="glyph" src="{{$noFactionIcon}}" alt="">
             {{else}}
@@ -268,20 +166,7 @@
             <button type="button" class="combo-option"
                     data-label="{{.Name}}" data-value="{{.ID}}" data-icon="#f-{{.ID}}" data-img="{{$icon}}"
                     data-search="{{lower .Name}} {{.ID}} {{lower .Flagship.Name}} {{lower .Expansion}}"
-                    data-flagship="{{.Flagship.Name}}" data-flagship-stats="{{.Flagship.Stats}}"
-                    _="on click
-                         set #{{$.Prefix}}-faction-value.value to my @data-value
-                         set #{{$.Prefix}}-faction-label.textContent to my @data-label
-                         set the @href of #{{$.Prefix}}-faction-glyph to my @data-icon
-                         if my @data-img is ''
-                           add .hidden to #{{$.Prefix}}-faction-img
-                           remove .hidden from #{{$.Prefix}}-faction-svg
-                         else
-                           set the @src of #{{$.Prefix}}-faction-img to my @data-img
-                           remove .hidden from #{{$.Prefix}}-faction-img
-                           add .hidden to #{{$.Prefix}}-faction-svg
-                         end
-                         send dismiss to #{{$.Prefix}}-combo">
+                    data-flagship="{{.Flagship.Name}}" data-flagship-stats="{{.Flagship.Stats}}">
               {{if $icon}}
                 <img class="glyph" src="{{$icon}}" alt="">
               {{else}}
@@ -304,15 +189,9 @@
   <div class="section-head">
     <h3>Ships</h3>
     <span class="rule"></span>
-    <button type="button" class="ghost"
-            _="on click
-                 for box in <input.count/> in closest <fieldset/>
-                   set box.value to '0'
-                 end
-                 send tally to closest <fieldset/>">Clear counts</button>
+    <button type="button" class="ghost" data-action="clear-counts">Clear counts</button>
   </div>
-  <div id="{{.Prefix}}-units"
-       _="on htmx:afterSwap send tally to closest <fieldset/>">
+  <div id="{{.Prefix}}-units">
     {{template "unit-groups" .}}
   </div>
 
@@ -375,47 +254,24 @@
       <p class="field-help">Units are destroyed from the top of this list down, and Sustain Damage is used from the bottom up. Reorder it to override which units this side loses first. Opposing effects that restrict casualties, such as Graviton Laser System or the L1Z1X [0.0.1], still take precedence.</p>
       <input type="hidden" name="{{.Prefix}}_casualty_order" id="{{.Prefix}}-casualty-order" value="{{$default}}">
       <ol class="casualty-list" id="{{.Prefix}}-casualty-list"
-          _="on reorder
-               set order to []
-               for item in <li.casualty-item/> in me
-                 append (the @data-unit of item) to order
-               end
-               set #{{.Prefix}}-casualty-order.value to order.join(',')">
+          data-prefix="{{.Prefix}}" data-default="{{$default}}">
         {{range .CasualtyOrder}}
           {{$art := unitIcon .}}
           <li class="casualty-item" data-unit="{{.}}">
+            <span class="grip" data-grip aria-hidden="true">⠿</span>
             {{if $art}}
               <img class="unit-chip" src="{{$art}}" alt="">
             {{else}}
               <svg class="unit-chip" aria-hidden="true"><use href="#u-{{.}}"></use></svg>
             {{end}}
             <span>{{(index $.Profiles .).Name}}</span>
-            <button type="button" class="move" aria-label="Lose this unit earlier"
-                    _="on click
-                         set item to closest <li.casualty-item/>
-                         set earlier to item.previousElementSibling
-                         if earlier exists
-                           call item.parentElement.insertBefore(item, earlier)
-                           send reorder to #{{$.Prefix}}-casualty-list
-                         end">↑</button>
-            <button type="button" class="move" aria-label="Lose this unit later"
-                    _="on click
-                         set item to closest <li.casualty-item/>
-                         set later to item.nextElementSibling
-                         if later exists
-                           call item.parentElement.insertBefore(later, item)
-                           send reorder to #{{$.Prefix}}-casualty-list
-                         end">↓</button>
+            <button type="button" class="move" data-move="up" aria-label="Lose this unit earlier">↑</button>
+            <button type="button" class="move" data-move="down" aria-label="Lose this unit later">↓</button>
           </li>
         {{end}}
       </ol>
       <button type="button" class="ghost reset"
-              _="on click
-                   set list to #{{.Prefix}}-casualty-list
-                   for unit in '{{$default}}'.split(',')
-                     call list.appendChild(list.querySelector('[data-unit=' + unit + ']'))
-                   end
-                   send reorder to list">Reset to default</button>
+              data-action="reset-casualties" data-list="{{.Prefix}}-casualty-list">Reset to default</button>
     </div>
   </details>
 </fieldset>

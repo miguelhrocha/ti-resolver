@@ -79,16 +79,8 @@
   <div class="section-head">
     <h3>Timing windows</h3>
     <span class="rule"></span>
-    <button type="button" class="ghost"
-            _="on click
-                 for phase in <details.phase/> in closest <article/>
-                   set phase.open to false
-                 end">Collapse all</button>
-    <button type="button" class="ghost"
-            _="on click
-                 for phase in <details.phase/> in closest <article/>
-                   set phase.open to true
-                 end">Expand all</button>
+    <button type="button" class="ghost" data-action="collapse-phases">Collapse all</button>
+    <button type="button" class="ghost" data-action="expand-phases">Expand all</button>
   </div>
 
   <ol class="phase-list">

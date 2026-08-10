@@ -747,6 +747,34 @@ details .effect:first-of-type { border-top: 0; }
 .casualty-item > span { flex: 1; min-width: 0; }
 .casualty-item .unit-chip { color: var(--accent); }
 
+/* Dragging is driven by pointer events, so the browser must not claim the gesture for
+   scrolling first: touch-action none on the handle alone keeps the rest of the list
+   scrollable on touch screens. */
+.casualty-item .grip {
+  flex: none;
+  touch-action: none;
+  cursor: grab;
+  padding: 0 .1rem;
+  color: var(--faint);
+  font-size: .9rem;
+  line-height: 1;
+}
+
+.casualty-item .grip:hover { color: var(--accent); }
+
+.casualty-item.dragging {
+  position: relative;
+  z-index: 2;
+  border-color: var(--accent);
+  background: var(--panel);
+  box-shadow: 0 .6rem 1.2rem rgb(0 0 0 / .45);
+}
+
+.casualty-item.dragging .grip { cursor: grabbing; }
+
+.casualty-list.reordering { user-select: none; }
+.casualty-list.reordering .casualty-item:not(.dragging) { transition: transform .12s ease; }
+
 .casualty-item .move {
   border: 1px solid var(--line);
   border-radius: .35rem;

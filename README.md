@@ -153,6 +153,8 @@ The Titans of Ul's Hel-Titan counts as a ground force and as a structure. Struct
 
 By default the resolver assigns hits from the lowest-value eligible unit upward. The advanced panel on each side lets you reorder that priority list, which also flips the Sustain Damage order so your most-protected units sustain first.
 
+Reorder it by dragging a row with its ⠿ handle, or with the ↑ / ↓ buttons on each row. Both work on desktop and on touch screens, and "Reset to default" restores the original order.
+
 Restrictions imposed by your opponent still outrank your own preference. Graviton Laser System and the L1Z1X [0.0.1] force non-fighter casualties regardless of how you order the list.
 
 ## Automatic-resolution assumptions

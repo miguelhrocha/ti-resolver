@@ -446,7 +446,7 @@ func TestIndexConfiguresHtmxAndServesScriptsLocally(t *testing.T) {
 		`"includeIndicatorStyles":false`,
 		`{"code":"[45]..","swap":true`,
 		`src="/static/vendor/htmx.min.js"`,
-		`src="/static/vendor/_hyperscript.min.js"`,
+		`src="/static/app.js"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("index page is missing %q", want)
@@ -461,9 +461,68 @@ func TestIndexConfiguresHtmxAndServesScriptsLocally(t *testing.T) {
 	}
 }
 
+// Behaviour used to live in _ attributes read by hyperscript. It now lives in
+// static/app.js, and a stray _ attribute would be silently inert rather than failing
+// loudly, so the templates are checked for leftovers.
+func TestNoHyperscriptAttributesRemain(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if body := recorder.Body.String(); strings.Contains(body, `_="`) {
+		t.Error("a hyperscript _ attribute survived in the markup: it will never run")
+	}
+}
+
+// The vanilla handlers key off these hooks, and a template edit that dropped one would
+// leave the control silently dead in the browser while every other test still passed.
+func TestTheMarkupCarriesTheHooksTheScriptBindsTo(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`data-action="clear-counts"`,
+		`data-action="reset-casualties"`,
+		`data-prefix="attacker"`,
+		`data-grip`,
+		`data-move="up"`,
+		`data-move="down"`,
+		`data-default=`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index page is missing the %s hook, so its control is dead", want)
+		}
+	}
+}
+
+// The reset button restores this order, and the drag handler writes back into the same
+// hidden field, so the two must agree on the unit list at render time.
+func TestTheCasualtyDefaultMatchesTheRenderedOrder(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	body := recorder.Body.String()
+	list := body[strings.Index(body, `id="attacker-casualty-list"`):]
+	list = list[:strings.Index(list, "</ol>")]
+
+	defaults := body[strings.Index(body, `id="attacker-casualty-order"`):]
+	defaults = defaults[:strings.Index(defaults, ">")]
+	value := defaults[strings.Index(defaults, `value="`)+len(`value="`):]
+	value = value[:strings.Index(value, `"`)]
+
+	for _, unit := range strings.Split(value, ",") {
+		if !strings.Contains(list, `data-unit="`+unit+`"`) {
+			t.Errorf("default casualty order names %q but no row carries it", unit)
+		}
+	}
+	if got, want := strings.Count(list, "data-unit="), len(strings.Split(value, ",")); got != want {
+		t.Errorf("casualty list has %d rows but the default order names %d units", got, want)
+	}
+}
+
 func TestVendoredScriptsAreServed(t *testing.T) {
 	handler := newTestApp(t).Handler()
-	for _, path := range []string{"/static/vendor/htmx.min.js", "/static/vendor/_hyperscript.min.js", "/static/icon.svg"} {
+	for _, path := range []string{"/static/vendor/htmx.min.js", "/static/app.js", "/static/icon.svg"} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 		if recorder.Code != http.StatusOK {

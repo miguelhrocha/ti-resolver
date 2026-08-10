@@ -287,8 +287,8 @@ func cacheable(next http.Handler) http.Handler {
 }
 
 // contentSecurityPolicy is deliberately strict. The page has no inline <script> and no
-// inline event handlers: hyperscript reads _ attributes, so 'unsafe-inline' is not needed.
-// htmx and hyperscript are served from this origin rather than a CDN, so no third party
+// inline event handlers: all behaviour lives in static/app.js, so 'unsafe-inline' and
+// 'unsafe-eval' are not needed. htmx is served from this origin rather than a CDN, so no third party
 // script source has to be allowed. data: is required for the select caret, which CSS
 // draws with an inline SVG.
 const contentSecurityPolicy = "default-src 'none'; " +
@@ -659,7 +659,7 @@ func parseCasualtyOrder(raw string) []combat.UnitType {
 	}
 	seen := map[combat.UnitType]bool{}
 	var order []combat.UnitType
-	for _, entry := range strings.Split(raw, ",") {
+	for entry := range strings.SplitSeq(raw, ",") {
 		unit := combat.UnitType(strings.TrimSpace(entry))
 		if unit == "" || seen[unit] {
 			continue

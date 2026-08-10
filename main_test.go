@@ -12,7 +12,7 @@ import (
 // The package tests read templates and assets from disk, so they cannot see what the
 // embedded filesystem actually contains. //go:embed silently omits files whose names
 // begin with an underscore or a dot unless the pattern carries the all: prefix, which
-// once dropped _hyperscript.min.js from the binary while every other test still passed.
+// once dropped a vendored script from the binary while every other test still passed.
 func TestEmbeddedAssetsAreServedByTheRealBinary(t *testing.T) {
 	staticFS, err := fs.Sub(assets, "static")
 	if err != nil {
@@ -29,7 +29,7 @@ func TestEmbeddedAssetsAreServedByTheRealBinary(t *testing.T) {
 		"/static/styles.css",
 		"/static/icon.svg",
 		"/static/vendor/htmx.min.js",
-		"/static/vendor/_hyperscript.min.js",
+		"/static/app.js",
 	} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))

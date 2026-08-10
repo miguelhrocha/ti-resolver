@@ -87,19 +87,20 @@ and `Cross-Origin-Opener-Policy`. `Strict-Transport-Security` is sent only when 
 request actually arrived over TLS, directly or through a proxy, because browsers ignore
 it on plain HTTP anyway.
 
-The policy is verified in a real browser, not just asserted: htmx and hyperscript both
-run under it. Two things are load-bearing and should not be changed casually:
+The policy is verified in a real browser, not just asserted. Two things are
+load-bearing and should not be changed casually:
 
-- htmx and hyperscript are vendored into `static/vendor/` and served from this origin,
-  so `script-src` is `'self'` with no CDN. That also means no visitor address is
-  disclosed to a third party and the site keeps working when unpkg is unreachable or
-  blocked. Refresh them with `scripts/update-vendor.sh`.
+- htmx is vendored into `static/vendor/` and served from this origin, and the app's own
+  behaviour lives in `static/app.js`, so `script-src` is `'self'` with no CDN and no
+  `'unsafe-eval'`. That also means no visitor address is disclosed to a third party and
+  the site keeps working when unpkg is unreachable or blocked. Refresh the vendored
+  copy with `scripts/update-vendor.sh`.
 - `<meta name="htmx-config">` stops htmx injecting its own `<style>` element, which
   `style-src 'self'` would otherwise block, and adds `{"code":"[45]..","swap":true}` so
   rejected battles are actually displayed. htmx refuses to swap 4xx responses by
   default, which would leave the resolve button looking simply broken.
 
 `//go:embed all:static` is likewise load-bearing: without the `all:` prefix, Go silently
-omits `_hyperscript.min.js` because its name starts with an underscore, and the deployed
-page loses every interactive behaviour while all tests still pass.
+omits any asset whose name starts with an underscore or a dot, and the deployed page can
+lose behaviour while all tests still pass.
 

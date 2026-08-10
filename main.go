@@ -18,8 +18,8 @@ import (
 )
 
 // The all: prefix matters: without it //go:embed skips files whose names begin with an
-// underscore, which would silently drop static/vendor/_hyperscript.min.js from the
-// binary and leave the deployed page without any of its interactive behaviour.
+// underscore or a dot, so a vendored asset named that way would be silently dropped
+// from the binary, leaving the deployed page without its interactive behaviour.
 //
 //go:embed templates/*.html all:static
 var assets embed.FS

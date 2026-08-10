@@ -1,0 +1,300 @@
+// Client behaviour for the battle form and the result log.
+//
+// Everything here is delegated from the document rather than bound to elements. htmx
+// replaces the unit rows whenever a faction changes, and replaces the whole result
+// section on every resolve, so any handler attached to those nodes would die with them.
+// Delegation means swapped content needs no re-initialisation at all.
+'use strict';
+
+(() => {
+  const all = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const MAX_COUNT = 99;
+
+  // ---------------------------------------------------------------- fleet counts
+
+  // Recount a fleet and light up the rows that have units in them.
+  const tally = (fleet) => {
+    let ships = 0;
+    let ground = 0;
+    for (const box of all('input.count', fleet)) {
+      const amount = Number.parseInt(box.value, 10) || 0;
+      box.closest('.unit')?.classList.toggle('active', amount > 0);
+      if (amount <= 0) continue;
+      if (box.dataset.group === 'ship') {
+        ships += amount;
+      } else {
+        ground += amount;
+      }
+    }
+    const prefix = fleet.dataset.side;
+    const shipCell = document.getElementById(`${prefix}-tally-ships`);
+    const groundCell = document.getElementById(`${prefix}-tally-ground`);
+    if (shipCell) shipCell.textContent = ships;
+    if (groundCell) groundCell.textContent = ground;
+  };
+
+  const tallyAll = () => all('.fleet').forEach(tally);
+
+  const step = (button) => {
+    const field = button.parentElement.querySelector('input.count');
+    if (!field) return;
+    const from = Number.parseInt(field.value, 10) || 0;
+    const by = Number.parseInt(button.dataset.step, 10) || 0;
+    field.value = Math.min(MAX_COUNT, Math.max(0, from + by));
+    tally(button.closest('.fleet'));
+  };
+
+  const clearCounts = (fleet) => {
+    all('input.count', fleet).forEach((box) => { box.value = '0'; });
+    tally(fleet);
+  };
+
+  // ---------------------------------------------------------------- faction picker
+
+  const closeCombo = (combo) => {
+    combo.classList.remove('open');
+    combo.querySelector('.combo-trigger')?.setAttribute('aria-expanded', 'false');
+  };
+
+  const filterFactions = (search) => {
+    const combo = search.closest('.combo');
+    const query = search.value.toLowerCase().trim();
+    let visible = 0;
+    for (const option of all('.combo-option', combo)) {
+      const matched = option.dataset.search.includes(query);
+      option.classList.toggle('hidden', !matched);
+      if (matched) visible++;
+    }
+    combo.querySelector('.combo-empty')?.classList.toggle('hidden', visible > 0);
+  };
+
+  const openCombo = (combo) => {
+    combo.classList.add('open');
+    combo.querySelector('.combo-trigger')?.setAttribute('aria-expanded', 'true');
+    const search = combo.querySelector('.combo-search input');
+    if (!search) return;
+    search.value = '';
+    filterFactions(search);
+    search.focus();
+  };
+
+  // Choosing a faction updates the trigger in place and then fires the event htmx is
+  // listening for, which re-renders the unit rows with that faction's profiles.
+  const chooseFaction = (option) => {
+    const combo = option.closest('.combo');
+    const prefix = combo.dataset.prefix;
+    const value = document.getElementById(`${prefix}-faction-value`);
+    const label = document.getElementById(`${prefix}-faction-label`);
+    const glyph = document.getElementById(`${prefix}-faction-glyph`);
+    const image = document.getElementById(`${prefix}-faction-img`);
+    const svg = document.getElementById(`${prefix}-faction-svg`);
+
+    if (label) label.textContent = option.dataset.label;
+    glyph?.setAttribute('href', option.dataset.icon);
+    // A faction only has an image when the operator supplied artwork for it; otherwise
+    // the built-in sprite glyph stays visible.
+    const artwork = option.dataset.img;
+    if (artwork) image?.setAttribute('src', artwork);
+    image?.classList.toggle('hidden', !artwork);
+    svg?.classList.toggle('hidden', Boolean(artwork));
+
+    closeCombo(combo);
+    if (!value) return;
+    value.value = option.dataset.value;
+    value.dispatchEvent(new CustomEvent('factionchange', { bubbles: true }));
+  };
+
+  // ---------------------------------------------------------------- casualty order
+
+  const writeCasualtyOrder = (list) => {
+    const order = all('.casualty-item', list).map((item) => item.dataset.unit);
+    const field = document.getElementById(`${list.dataset.prefix}-casualty-order`);
+    if (field) field.value = order.join(',');
+  };
+
+  const moveCasualty = (button) => {
+    const item = button.closest('.casualty-item');
+    const list = item.parentElement;
+    if (button.dataset.move === 'up') {
+      const earlier = item.previousElementSibling;
+      if (earlier) list.insertBefore(item, earlier);
+    } else {
+      const later = item.nextElementSibling;
+      if (later) list.insertBefore(later, item);
+    }
+    writeCasualtyOrder(list);
+  };
+
+  const resetCasualtyOrder = (list) => {
+    for (const unit of list.dataset.default.split(',')) {
+      const item = list.querySelector(`[data-unit="${unit}"]`);
+      if (item) list.appendChild(item);
+    }
+    writeCasualtyOrder(list);
+  };
+
+  // Dragging uses pointer events rather than the HTML5 drag-and-drop API, which iOS
+  // Safari does not implement at all. Pointer events cover mouse, touch and pen with
+  // one code path. The arrow buttons remain the keyboard-accessible way to reorder.
+  let drag = null;
+
+  // The item's top edge if it were not translated, which moves every time the drag
+  // reorders the list underneath it.
+  const restingTop = (item) => {
+    const translated = item.style.transform;
+    item.style.transform = '';
+    const top = item.getBoundingClientRect().top;
+    item.style.transform = translated;
+    return top;
+  };
+
+  const startDrag = (event, grip) => {
+    const item = grip.closest('.casualty-item');
+    const list = item.parentElement;
+    drag = { item, list, grabOffset: event.clientY - item.getBoundingClientRect().top };
+    drag.home = restingTop(item);
+    grip.setPointerCapture(event.pointerId);
+    drag.grip = grip;
+    drag.pointerId = event.pointerId;
+    item.classList.add('dragging');
+    list.classList.add('reordering');
+    // Stops the page scrolling under the finger while a drag is in progress.
+    event.preventDefault();
+  };
+
+  const moveDrag = (event) => {
+    const { item, list } = drag;
+    const others = all('.casualty-item', list).filter((other) => other !== item);
+    const before = others.find((other) => {
+      const box = other.getBoundingClientRect();
+      return event.clientY < box.top + box.height / 2;
+    });
+
+    const landing = before ?? null;
+    if (landing !== item.nextElementSibling) {
+      list.insertBefore(item, landing);
+      // The reorder shifted the item's resting place, so rebase the offset to keep it
+      // sitting under the pointer instead of jumping.
+      drag.home = restingTop(item);
+    }
+    item.style.transform = `translateY(${event.clientY - drag.grabOffset - drag.home}px)`;
+  };
+
+  const endDrag = () => {
+    const { item, list, grip } = drag;
+    item.style.transform = '';
+    item.classList.remove('dragging');
+    list.classList.remove('reordering');
+    grip.releasePointerCapture?.(drag.pointerId);
+    writeCasualtyOrder(list);
+    drag = null;
+  };
+
+  // ---------------------------------------------------------------- result log
+
+  const replaySeed = (button) => {
+    const seed = document.getElementById('seed');
+    if (!seed) return;
+    seed.value = button.dataset.seed;
+    seed.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    button.textContent = 'Seed loaded';
+    setTimeout(() => { button.textContent = 'Replay this battle'; }, 2000);
+  };
+
+  const setPhases = (button, open) => {
+    all('details.phase', button.closest('article')).forEach((phase) => { phase.open = open; });
+  };
+
+  // ---------------------------------------------------------------- wiring
+
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+
+    const stepper = target.closest('.step');
+    if (stepper) return step(stepper);
+
+    const option = target.closest('.combo-option');
+    if (option) return chooseFaction(option);
+
+    const trigger = target.closest('.combo-trigger');
+    if (trigger) {
+      const combo = trigger.closest('.combo');
+      return combo.classList.contains('open') ? closeCombo(combo) : openCombo(combo);
+    }
+
+    const mover = target.closest('[data-move]');
+    if (mover) return moveCasualty(mover);
+
+    const action = target.closest('[data-action]');
+    if (action) {
+      switch (action.dataset.action) {
+        case 'clear-counts':
+          return clearCounts(action.closest('.fleet'));
+        case 'reset-casualties':
+          return resetCasualtyOrder(document.getElementById(action.dataset.list));
+        case 'collapse-phases':
+          return setPhases(action, false);
+        case 'expand-phases':
+          return setPhases(action, true);
+      }
+    }
+
+    const replay = target.closest('.seed-replay');
+    if (replay) return replaySeed(replay);
+
+    // Anything else closes an open picker, which is what a click outside means.
+    all('.combo.open').forEach((combo) => {
+      if (!combo.contains(target)) closeCombo(combo);
+    });
+  });
+
+  document.addEventListener('input', (event) => {
+    const target = event.target;
+    if (target.matches('input.count')) {
+      tally(target.closest('.fleet'));
+    } else if (target.matches('.combo-search input')) {
+      filterFactions(target);
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (!event.target.matches('.combo-search input')) return;
+    if (event.key === 'Enter') {
+      // The picker is inside the form, so Enter would otherwise resolve the battle.
+      event.preventDefault();
+    } else if (event.key === 'Escape') {
+      const combo = event.target.closest('.combo');
+      closeCombo(combo);
+      combo.querySelector('.combo-trigger')?.focus();
+    }
+  });
+
+  // A field still showing 0 should be replaced by whatever is typed next.
+  document.addEventListener('focusin', (event) => {
+    if (event.target.matches('input.count') && event.target.value === '0') {
+      event.target.select();
+    }
+  });
+
+  // Swapped-in unit rows arrive with their counts already filled by the server.
+  document.addEventListener('htmx:afterSwap', (event) => {
+    const fleet = event.target.closest?.('.fleet');
+    if (fleet) tally(fleet);
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    // Secondary buttons should not start a drag.
+    if (drag || event.button !== 0) return;
+    const grip = event.target.closest('[data-grip]');
+    if (grip) startDrag(event, grip);
+  });
+
+  document.addEventListener('pointermove', (event) => {
+    if (drag) moveDrag(event);
+  });
+
+  document.addEventListener('pointerup', () => { if (drag) endDrag(); });
+  document.addEventListener('pointercancel', () => { if (drag) endDrag(); });
+
+  tallyAll();
+})();

@@ -48,15 +48,31 @@ func Resolve(battle Battle, rng *rand.Rand) (Result, error) {
 	result.SpaceWinner = winnerForRole(attacker, defender, isShip)
 	resolveCapacity(&result, &attacker, &defender, battle)
 
-	if battle.Invade && result.SpaceWinner == battle.Attacker.Name {
+	// An invasion needs ground forces to land. Winning the space area with a fleet that
+	// carries none leaves nothing to commit, so the invasion is skipped rather than
+	// resolved as a run of empty phases.
+	//
+	// Committable means transportable, which is why structures are excluded: the Titans'
+	// Hel-Titan is both a structure and a ground force, but its own rules text says it
+	// cannot be transported, so it defends the planet it stands on and can never invade.
+	// Deriving this from the unit profiles rather than naming Infantry and Mech means a
+	// faction that turns some other unit into a transportable ground force is counted
+	// without another change here.
+	canCommit := countRole(attacker, isCarriedGroundForce) > 0
+
+	if battle.Invade && result.SpaceWinner == battle.Attacker.Name && canCommit {
 		resolveInvasion(&result, &attacker, &defender, battle.PlanetaryShield, rng)
 	} else {
 		reason := "Invasion was not selected."
 		switch {
 		case battle.Invade && result.Retreated == battle.Attacker.Name:
 			reason = "The attacker retreated, so no ground forces can be committed."
-		case battle.Invade:
+		case battle.Invade && result.SpaceWinner != battle.Attacker.Name:
 			reason = "The attacker did not win space combat, so invasion cannot begin."
+		case battle.Invade && countRole(attacker, isGroundForce) > 0:
+			reason = "The attacker's only ground forces are structures, and a structure cannot be transported, so there is nothing to commit."
+		case battle.Invade:
+			reason = "The attacker has no ground forces left to commit, so there is nothing to invade with."
 		}
 		result.Phases = append(result.Phases, snapshotPhase("Invasion · skipped", reason, attacker, defender))
 	}

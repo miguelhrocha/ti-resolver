@@ -553,6 +553,229 @@ func phaseNamed(t *testing.T, result Result, fragment string) Phase {
 	return Phase{}
 }
 
+// hasPhaseContaining reports whether any phase name contains the fragment. It matches on
+// a substring, unlike hasPhase, so a whole run such as "Ground combat" can be asserted
+// absent without naming every round.
+func hasPhaseContaining(result Result, fragment string) bool {
+	for _, phase := range result.Phases {
+		if strings.Contains(phase.Name, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+// An invasion is a landing. Clearing the space area with a fleet carrying no ground
+// forces leaves nothing to land, so the whole invasion sequence is skipped rather than
+// rolled out as bombardment, space cannon defense and control over an empty planet.
+func TestAnInvasionWithNothingToLandIsSkipped(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{WarSun: 3}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Carrier: 1, Infantry: 2}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SpaceWinner != "Attacker" {
+		t.Fatalf("space winner = %q, want Attacker: the test needs a won space combat", result.SpaceWinner)
+	}
+
+	phase := phaseNamed(t, result, "Invasion · skipped")
+	if !strings.Contains(phase.Description, "no ground forces") {
+		t.Errorf("description = %q, want it to say there is nothing to commit", phase.Description)
+	}
+	for _, absent := range []string{"Bombardment", "Commit Ground Forces", "Space Cannon Defense", "Ground combat", "Establish Control"} {
+		if hasPhaseContaining(result, absent) {
+			t.Errorf("a skipped invasion still produced a %q phase", absent)
+		}
+	}
+	if result.PlanetWinner != "" {
+		t.Errorf("planet winner = %q, want nobody: the planet was never contested", result.PlanetWinner)
+	}
+	// The defending garrison is untouched, so the planet stays exactly as it was.
+	if result.DefenderUnits[Infantry] != 2 {
+		t.Errorf("defending infantry = %d, want 2 left alone", result.DefenderUnits[Infantry])
+	}
+}
+
+// The skip decision has to read the state left after space combat, not the fleet that
+// entered, because ground forces are destroyed with the fleet carrying them. Rather than
+// hunt for one seed, this walks a wide range of them and holds the invariant on every
+// outcome: an invasion runs exactly when the attacker still has something to commit.
+func TestTheInvasionCheckReadsThePostCombatFleet(t *testing.T) {
+	skipped, invaded := 0, 0
+	for seed := int64(1); seed <= 200; seed++ {
+		battle := Battle{
+			// A close fight, so the seeds produce both outcomes: the attacker sometimes
+			// takes the space area with its troops and sometimes loses the whole fleet.
+			Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Carrier: 1, Destroyer: 2, Infantry: 3}},
+			Defender: Force{Name: "Defender", Units: map[UnitType]int{Cruiser: 2, Destroyer: 1}},
+			Invade:   true,
+		}
+		result, err := Resolve(battle, rand.New(rand.NewSource(seed)))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		wonSpace := result.SpaceWinner == "Attacker"
+		landing := result.AttackerUnits[Infantry] > 0
+		switch {
+		case wonSpace && landing:
+			invaded++
+			if hasPhaseContaining(result, "Invasion · skipped") {
+				t.Fatalf("seed %d: the attacker held the space area with troops aboard but did not invade", seed)
+			}
+		default:
+			skipped++
+			if !hasPhaseContaining(result, "Invasion · skipped") {
+				t.Fatalf("seed %d: an invasion ran with space winner %q and %d infantry left",
+					seed, result.SpaceWinner, result.AttackerUnits[Infantry])
+			}
+			if hasPhaseContaining(result, "Commit Ground Forces") {
+				t.Fatalf("seed %d: ground forces were committed after a skipped invasion", seed)
+			}
+		}
+	}
+	// A run that only ever produced one outcome would pass without testing anything.
+	if skipped == 0 || invaded == 0 {
+		t.Fatalf("outcomes were one-sided: %d skipped, %d invaded", skipped, invaded)
+	}
+}
+
+// A fleet wiped out in space takes its troops with it, so there is nothing left to land
+// even though the attacker entered the system with a full complement of infantry.
+func TestAWipedOutFleetLeavesNothingToInvadeWith(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Destroyer: 1, Infantry: 4}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{WarSun: 2}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.AttackerUnits[Infantry] != 0 {
+		t.Fatalf("attacking infantry = %d, want 0 lost with the fleet", result.AttackerUnits[Infantry])
+	}
+	if hasPhaseContaining(result, "Commit Ground Forces") {
+		t.Error("infantry destroyed with the fleet were still committed to a planet")
+	}
+	if !hasPhaseContaining(result, "Invasion · skipped") {
+		t.Error("the invasion should have been skipped")
+	}
+}
+
+// A single Mech is a landing force in its own right. The rule is "nothing to commit",
+// not "no infantry".
+func TestAMechAloneCanStillInvade(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{WarSun: 3, Mech: 1}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Carrier: 1, Infantry: 1}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SpaceWinner != "Attacker" {
+		t.Fatalf("space winner = %q, want Attacker", result.SpaceWinner)
+	}
+	if hasPhaseContaining(result, "Invasion · skipped") {
+		t.Fatal("a mech was treated as nothing to commit")
+	}
+	if !hasPhaseContaining(result, "Commit Ground Forces") {
+		t.Error("the invasion did not commit any ground forces")
+	}
+}
+
+// The Titans' Hel-Titan is a structure and a ground force at once, but its own rules
+// text says it cannot be transported: it defends the planet it stands on and can never
+// be committed to an invasion. Counting every ground force would let it invade.
+func TestAHelTitanCannotInvadeBecauseItCannotBeTransported(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Faction: "titans-of-ul", Units: map[UnitType]int{WarSun: 3, PDS: 2}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Carrier: 1, Infantry: 2}},
+		Invade:   true,
+	}
+	// The premise: this faction really does make its PDS a ground force.
+	profile := Profile(battle.Attacker, PDS)
+	if !profile.GroundForce || !profile.Structure {
+		t.Fatalf("Hel-Titan profile is %+v, want both a ground force and a structure", profile)
+	}
+
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SpaceWinner != "Attacker" {
+		t.Fatalf("space winner = %q, want Attacker", result.SpaceWinner)
+	}
+
+	phase := phaseNamed(t, result, "Invasion · skipped")
+	if !strings.Contains(phase.Description, "cannot be transported") {
+		t.Errorf("description = %q, want it to explain the transport restriction", phase.Description)
+	}
+	if hasPhaseContaining(result, "Commit Ground Forces") {
+		t.Error("a Hel-Titan was committed to an invasion")
+	}
+}
+
+// A defending Hel-Titan is on its own planet, so it still fights the invasion. Excluding
+// structures must only apply to what the attacker can bring.
+func TestADefendingHelTitanStillHoldsThePlanet(t *testing.T) {
+	battle := Battle{
+		// Carriers, not War Suns: Bombardment would wipe the Hel-Titans out before the
+		// ground combat this test is about ever started.
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Carrier: 3, Infantry: 4}},
+		Defender: Force{Name: "Defender", Faction: "titans-of-ul", Units: map[UnitType]int{PDS: 2}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SpaceWinner != "Attacker" {
+		t.Fatalf("space winner = %q, want Attacker", result.SpaceWinner)
+	}
+	if hasPhaseContaining(result, "Invasion · skipped") {
+		t.Fatal("the attacker had infantry, so the invasion should have happened")
+	}
+	if !hasPhaseContaining(result, "Ground combat") {
+		t.Error("a defending Hel-Titan should have to be fought on the ground")
+	}
+}
+
+// The reasons are ordered: a retreat and a lost space combat both explain themselves
+// better than "nothing to commit", even though a retreating fleet also has nothing left.
+func TestTheReasonAnInvasionWasSkippedNamesTheRealCause(t *testing.T) {
+	lost := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 1}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{WarSun: 3, Infantry: 2}},
+		Invade:   true,
+	}
+	result, err := Resolve(lost, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := phaseNamed(t, result, "Invasion · skipped").Description; !strings.Contains(got, "did not win space combat") {
+		t.Errorf("losing the space combat was reported as %q", got)
+	}
+
+	notAsked := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{WarSun: 3}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Carrier: 1}},
+	}
+	result, err = Resolve(notAsked, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := phaseNamed(t, result, "Invasion · skipped").Description; !strings.Contains(got, "not selected") {
+		t.Errorf("an unasked invasion was reported as %q", got)
+	}
+}
+
 func TestADestroyedFleetTakesItsGroundForcesWithIt(t *testing.T) {
 	// The attacker brings troops it cannot land, and loses the fleet carrying them.
 	battle := Battle{

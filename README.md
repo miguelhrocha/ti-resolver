@@ -148,6 +148,14 @@ Three cases are deliberately left alone:
 
 The Titans of Ul's Hel-Titan counts as a ground force and as a structure. Structures are built on a planet, so it is never stranded.
 
+### Invasions that cannot happen
+
+An invasion is only resolved when the attacker actually has something to land. If the winning fleet carries no transportable ground forces the resolver skips it outright and records a single **Invasion · skipped** window explaining why, rather than a run of empty Bombardment, Commit, and Establish Control phases.
+
+"Transportable" is read from the unit profiles rather than hardcoded to Infantry and Mech, so a faction that turns some other unit into a carried ground force is counted automatically. Structures are excluded: the Hel-Titan is both a structure and a ground force, but its own rules text says it cannot be transported, so it defends the planet it stands on and can never be committed to an invasion of someone else's. A **defending** Hel-Titan still has to be fought on the ground.
+
+The reason given names the real cause, checked in order: the attacker retreated, the attacker did not win the space area, the attacker's only ground forces are structures, or the attacker has none left at all — including troops destroyed alongside the fleet that was carrying them, since the check runs after the capacity step.
+
 ### Destroyed units of everything removed from the board across the whole activation, including Space Cannon, Anti-Fighter Barrage, Bombardment, and ground combat. Units are listed under their faction-specific names, which is what you need for effects that capture, salvage, or score destroyed units, such as the Vuil'raith Cabal's Devour or the Nekro Virus.
 
 ### Casualty priority (advanced)

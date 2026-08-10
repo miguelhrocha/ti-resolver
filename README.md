@@ -25,7 +25,7 @@ Both sides sit side by side and are colour-coded throughout: the attacker is gol
 - The **faction picker** is a searchable combobox that matches on faction name, flagship name, and expansion, and loads the chosen faction's flagship profile automatically.
 - The **Resolve activation** button sticks to the bottom of the viewport, so a long form never hides it.
 - The result log numbers every timing window and can be collapsed or expanded in one click.
-- A side that actually **won** gets a gold, sword-flanked victory card. Winning both the space combat and the planet is reported as a single **Space and planet** card rather than the same name twice; the two split apart again only when the outcomes differ. A draw or an unclaimed planet is reported plainly, because nobody won it.
+- A side that actually **won** gets a gold, sword-flanked victory card naming what it holds — the space area, the planet, or the whole system. Each card is keyed to its battlefield with its own glyph and colour, so a split result (one side holds space, the other holds the planet) is readable at a glance. Winning both is reported as a single **Space and planet** card rather than the same name twice; the two split apart again only when the outcomes differ. A draw or an unclaimed planet is reported plainly, because nobody won it.
 - The layout adapts from a phone to a desktop: the two fleets sit side by side when there
   is room and stack when there is not, and every control stays large enough to tap.
 

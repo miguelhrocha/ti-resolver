@@ -4,8 +4,11 @@
     <p class="eyebrow">Activation resolved</p>
     <div class="verdicts">
       {{range .Verdicts}}{{template "verdict" .}}{{end}}
-      <div class="verdict">
-        <span class="verdict-label">Timing windows</span>
+      <div class="verdict" data-arena="windows">
+        <span class="verdict-label">
+          <svg class="verdict-icon" aria-hidden="true"><use href="#mk-window"></use></svg>
+          Timing windows
+        </span>
         <strong>{{len .Result.Phases}}</strong>
       </div>
     </div>
@@ -113,15 +116,19 @@
 {{end}}
 
 {{define "verdict"}}
-<div class="verdict{{if .Decisive}} decisive{{end}}">
-  <span class="verdict-label">{{.Label}}</span>
+<div class="verdict{{if .Decisive}} decisive{{end}}" data-arena="{{.Arena}}">
+  <svg class="verdict-watermark" aria-hidden="true"><use href="#mk-{{.Arena}}"></use></svg>
+  <span class="verdict-label">
+    <svg class="verdict-icon" aria-hidden="true"><use href="#mk-{{.Arena}}"></use></svg>
+    {{.Label}}
+  </span>
   <strong class="winner">
     {{if .Decisive}}<span class="emoji swords" aria-hidden="true">⚔️</span>{{end}}
     <span class="winner-name">{{.Name}}</span>
     {{if .Decisive}}<span class="emoji swords" aria-hidden="true">⚔️</span>{{end}}
   </strong>
   {{if .Decisive}}
-    <span class="victory-cry"><span class="emoji" aria-hidden="true">🏆</span> Victory</span>
+    <span class="victory-cry"><span class="emoji" aria-hidden="true">🏆</span> {{.Claim}}</span>
   {{end}}
 </div>
 {{end}}

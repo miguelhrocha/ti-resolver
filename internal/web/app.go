@@ -100,10 +100,14 @@ type phaseSideData struct {
 }
 
 // verdictData renders one outcome card. Decisive marks an outcome an actual player won,
-// which is what earns the crossed swords and the victory styling.
+// which is what earns the crossed swords and the victory styling. Arena names the
+// battlefield and drives the card's glyph and colour, so two cards sitting side by side
+// are told apart by sight rather than by reading the label.
 type verdictData struct {
 	Label    string
 	Name     string
+	Arena    string
+	Claim    string
 	Decisive bool
 }
 
@@ -425,25 +429,31 @@ func (a *App) resolve(w http.ResponseWriter, r *http.Request) {
 // is one story, not two, so when the same side wins both they are merged: repeating the
 // name in a second identical card says nothing the first did not.
 func verdicts(result combat.Result) []verdictData {
-	space := newVerdict("Space", result.SpaceWinner)
+	space := newVerdict("Space", result.SpaceWinner, "space", "Holds the space area")
 	if result.PlanetWinner == "" {
 		return []verdictData{space}
 	}
-	planet := newVerdict("Planet", result.PlanetWinner)
+	planet := newVerdict("Planet", result.PlanetWinner, "planet", "Holds the planet")
 	if space.Decisive && planet.Decisive && space.Name == planet.Name {
-		return []verdictData{newVerdict("Space and planet", space.Name)}
+		return []verdictData{newVerdict("Space and planet", space.Name, "system", "Holds the whole system")}
 	}
 	return []verdictData{space, planet}
 }
 
 // newVerdict decides whether an outcome is worth celebrating. A draw or an unclaimed
-// planet is still an outcome, but nobody won it, so it gets no swords.
-func newVerdict(label, name string) verdictData {
-	return verdictData{
+// planet is still an outcome, but nobody won it, so it gets no swords and no claim:
+// there is nothing for it to hold.
+func newVerdict(label, name, arena, claim string) verdictData {
+	verdict := verdictData{
 		Label:    label,
 		Name:     name,
+		Arena:    arena,
 		Decisive: name != "" && name != "Draw" && name != "No one",
 	}
+	if verdict.Decisive {
+		verdict.Claim = claim
+	}
+	return verdict
 }
 
 // factionNotes summarises each side's faction for the result. A side with no faction, no

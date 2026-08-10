@@ -886,15 +886,49 @@ button.primary:hover { filter: brightness(1.08); }
 }
 
 .verdict {
+  position: relative;
   flex: 1 1 12rem;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: .65rem .85rem;
   background: var(--panel-deep);
 }
 
+/* Gold means "won"; the arena colour and glyph answer "won where". Keeping the two
+   signals separate is what stops a split result from reading as one blur of gold. */
+.verdict[data-arena="space"] { --arena: #8ab4ff; }
+.verdict[data-arena="planet"] { --arena: var(--green); }
+.verdict[data-arena="system"] { --arena: var(--gold); }
+.verdict[data-arena="windows"] { --arena: var(--faint); }
+
+.verdict::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2px;
+  content: "";
+  background: linear-gradient(90deg, var(--arena, transparent), transparent 80%);
+}
+
+/* An oversized arena glyph bled into the corner. Faint enough to stay behind the text,
+   big enough to identify the card before you have read a word of it. */
+.verdict-watermark {
+  position: absolute;
+  top: -.85rem;
+  right: -.9rem;
+  width: 4.4rem;
+  height: 4.4rem;
+  color: var(--arena, var(--faint));
+  opacity: .14;
+}
+
 .verdict-label {
-  display: block;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .35rem;
   color: var(--faint);
   font-size: .66rem;
   font-weight: 800;
@@ -902,7 +936,15 @@ button.primary:hover { filter: brightness(1.08); }
   text-transform: uppercase;
 }
 
+.verdict-icon {
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
+  color: var(--arena, var(--faint));
+}
+
 .verdict strong {
+  position: relative;
   display: block;
   margin-top: .2rem;
   font-size: 1.15rem;
@@ -945,7 +987,10 @@ button.primary:hover { filter: brightness(1.08); }
   animation: victory-in .45s cubic-bezier(.2, .9, .3, 1.2) both;
 }
 
-.verdict.decisive .verdict-label { color: var(--gold); }
+/* The label keeps the arena colour even on a won card. Gold is already carried by the
+   name, the swords, the border and the glow, so spending it on the label too would erase
+   the one cue that separates a space win from a planet win. */
+.verdict.decisive .verdict-label { color: var(--arena, var(--gold)); }
 
 .verdict.decisive .winner {
   text-shadow: 0 0 20px rgb(245 196 91 / 45%);
@@ -955,12 +1000,13 @@ button.primary:hover { filter: brightness(1.08); }
 .verdict.decisive .swords:last-of-type { animation-delay: .06s; }
 
 .victory-cry {
+  position: relative;
   display: block;
-  margin-top: .2rem;
+  margin-top: .25rem;
   color: rgb(245 196 91 / 80%);
-  font-size: .6rem;
+  font-size: .63rem;
   font-weight: 800;
-  letter-spacing: .3em;
+  letter-spacing: .12em;
   text-transform: uppercase;
 }
 

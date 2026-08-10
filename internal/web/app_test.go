@@ -739,33 +739,33 @@ func TestVerdictsMergeOnlyWhenOneSideWinsEverything(t *testing.T) {
 		{
 			name:   "one side takes the system",
 			result: combat.Result{SpaceWinner: "Attacker", PlanetWinner: "Attacker"},
-			want:   []verdictData{{Label: "Space and planet", Name: "Attacker", Decisive: true}},
+			want:   []verdictData{{Label: "Space and planet", Name: "Attacker", Arena: "system", Claim: "Holds the whole system", Decisive: true}},
 		},
 		{
 			name:   "the planet holds against the winner of space",
 			result: combat.Result{SpaceWinner: "Attacker", PlanetWinner: "Defender"},
 			want: []verdictData{
-				{Label: "Space", Name: "Attacker", Decisive: true},
-				{Label: "Planet", Name: "Defender", Decisive: true},
+				{Label: "Space", Name: "Attacker", Arena: "space", Claim: "Holds the space area", Decisive: true},
+				{Label: "Planet", Name: "Defender", Arena: "planet", Claim: "Holds the planet", Decisive: true},
 			},
 		},
 		{
 			name:   "nobody is left to claim the planet",
 			result: combat.Result{SpaceWinner: "Attacker", PlanetWinner: "No one"},
 			want: []verdictData{
-				{Label: "Space", Name: "Attacker", Decisive: true},
-				{Label: "Planet", Name: "No one"},
+				{Label: "Space", Name: "Attacker", Arena: "space", Claim: "Holds the space area", Decisive: true},
+				{Label: "Planet", Name: "No one", Arena: "planet"},
 			},
 		},
 		{
 			name:   "no invasion means no planet card",
 			result: combat.Result{SpaceWinner: "Attacker"},
-			want:   []verdictData{{Label: "Space", Name: "Attacker", Decisive: true}},
+			want:   []verdictData{{Label: "Space", Name: "Attacker", Arena: "space", Claim: "Holds the space area", Decisive: true}},
 		},
 		{
 			name:   "a draw is never celebrated or merged",
 			result: combat.Result{SpaceWinner: "Draw"},
-			want:   []verdictData{{Label: "Space", Name: "Draw"}},
+			want:   []verdictData{{Label: "Space", Name: "Draw", Arena: "space"}},
 		},
 	}
 
@@ -794,8 +794,30 @@ func TestASweepingWinIsReportedOnce(t *testing.T) {
 	if count := strings.Count(body, `class="verdict decisive"`); count != 1 {
 		t.Errorf("%d victory cards, want 1", count)
 	}
-	if strings.Contains(body, `>Space<`) || strings.Contains(body, `>Planet<`) {
+	if strings.Contains(body, `data-arena="space"`) || strings.Contains(body, `data-arena="planet"`) {
 		t.Error("the merged verdict left the separate cards behind")
+	}
+}
+
+// A split result puts two gold cards side by side. What tells them apart is the arena:
+// its own glyph, its own colour and a claim naming what that side actually holds.
+func TestASplitResultMarksEachArena(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_cruiser":  {"6"},
+		"attacker_infantry": {"1"},
+		"defender_fighter":  {"1"},
+		"defender_infantry": {"6"},
+		"defender_faction":  {"sardakk-norr"},
+		"invade":            {"on"},
+	}.Encode())
+
+	if space, planet := strings.Count(body, `data-arena="space"`), strings.Count(body, `data-arena="planet"`); space != 1 || planet != 1 {
+		t.Fatalf("arenas marked space=%d planet=%d, want one of each", space, planet)
+	}
+	for _, want := range []string{`href="#mk-space"`, `href="#mk-planet"`, "Holds the space area", "Holds the planet"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("a split result is missing %q", want)
+		}
 	}
 }
 

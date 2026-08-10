@@ -18,10 +18,15 @@ Open <http://localhost:8080>.
 Both sides sit side by side and are colour-coded throughout: the attacker is gold, the defender is cyan, and the same colours carry into the survivor, loss, and per-phase panels of the result log.
 
 - A live **ship and ground tally** in each fleet header counts what you have entered, and rows with units in them light up, so a fleet is readable at a glance.
+- Every count has **− and + buttons** beside it. Phones and tablets never draw the
+  browser's own spinner arrows, so the fleet can be built entirely by tapping, and the
+  fields ask for the numeric keypad rather than the full keyboard.
 - **Clear counts** zeroes one side without touching the other.
 - The **faction picker** is a searchable combobox that matches on faction name, flagship name, and expansion, and loads the chosen faction's flagship profile automatically.
 - The **Resolve activation** button sticks to the bottom of the viewport, so a long form never hides it.
 - The result log numbers every timing window and can be collapsed or expanded in one click.
+- The layout adapts from a phone to a desktop: the two fleets sit side by side when there
+  is room and stack when there is not, and every control stays large enough to tap.
 
 ## Reproducing a battle
 

@@ -31,9 +31,16 @@
 
 * { box-sizing: border-box; }
 
+html {
+  /* Safari would otherwise enlarge body text when an iPhone is turned sideways. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   color: var(--text);
   background:
     radial-gradient(ellipse at 15% -10%, rgb(29 60 130 / 55%) 0, transparent 45rem),
@@ -490,7 +497,6 @@ img.glyph, img.unit-art, img.unit-chip { object-fit: contain; }
   align-items: center;
   gap: .7rem;
   min-width: 0;
-  cursor: pointer;
 }
 
 .unit-art {
@@ -546,7 +552,44 @@ img.glyph, img.unit-art, img.unit-chip { object-fit: contain; }
 .stat + .stat::before { content: "·"; margin-right: .45rem; color: var(--line); }
 .stat.sustain { color: var(--green); }
 
-.unit .count { width: 4.4rem; }
+/* iOS never draws spinners on a number input, so the fleet is counted with buttons that
+   work on every device. The native spinners are hidden to avoid two sets of controls. */
+.stepper {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: .25rem;
+}
+
+.step {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0;
+  color: var(--muted);
+  background: var(--panel-deep);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color .12s ease, color .12s ease, background-color .12s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.step:hover { border-color: var(--accent); color: var(--accent); }
+.step:active { background: var(--accent-soft); }
+
+.unit .count { width: 3.4rem; padding: 0 .25rem; }
+
+/* The arrows are our own, so the browser's are redundant. */
+.count::-webkit-outer-spin-button,
+.count::-webkit-inner-spin-button { margin: 0; appearance: none; }
+.count { appearance: textfield; }
 
 .upgrade {
   display: flex;
@@ -1008,6 +1051,10 @@ button.primary:hover { filter: brightness(1.08); }
 
 .assumptions ul { margin: 0; padding: .75rem 1.4rem; color: var(--muted); font-size: .8rem; line-height: 1.6; }
 
+/* ------------------------------------------------------------------ responsive */
+
+/* Tablets and narrow windows: one fleet at a time rather than two cramped columns.
+   An iPad in portrait lands here, in landscape it still gets both side by side. */
 @media (max-width: 860px) {
   .hero { padding-top: 2.5rem; }
   .fleets, .survivors, .round-sides { grid-template-columns: 1fr; }
@@ -1016,6 +1063,52 @@ button.primary:hover { filter: brightness(1.08); }
   .resolve-bar p { text-align: center; }
   .fleet-head { align-items: flex-start; }
   .seed-row { align-items: flex-start; flex-direction: column; }
+}
+
+/* Phones. The gutter shrinks, and the counter drops onto its own line so a long unit
+   name like Prototype War Sun is not squeezed into a few characters. */
+@media (max-width: 560px) {
+  .hero, main { width: calc(100% - 1.5rem); }
+  .hero { padding: 2rem 0 1.25rem; }
+  .fleet, .result { padding: .9rem .8rem; }
+
+  .unit { padding: .55rem .6rem; }
+
+  .unit-main {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: .45rem .6rem;
+  }
+
+  .stepper { grid-column: 2; justify-content: flex-end; }
+  .unit .count { width: 4rem; }
+
+  /* In a sticky bar the explanatory line costs more room than it earns. */
+  .resolve-bar { margin-bottom: 1rem; padding: .6rem; }
+  .resolve-bar p { display: none; }
+  button.primary { width: 100%; }
+
+  .effects { grid-template-columns: 1fr; }
+  .section-head { flex-wrap: wrap; }
+}
+
+/* Touch devices, regardless of width. iOS zooms the whole page when a focused field
+   is under 16px, which knocks the layout sideways, so controls are full size here and
+   every target clears the 44px Apple recommends. */
+@media (pointer: coarse) {
+  .control, .count, .step { font-size: 1rem; }
+
+  .step {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .unit .count { width: 3.75rem; }
+  .ghost, .step, button.primary, .combo-option { min-height: 2.75rem; }
+  .upgrade { padding-top: .6rem; }
+  .upgrade input { width: 1.15rem; height: 1.15rem; }
+  .effect { min-height: 2.75rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -259,15 +260,19 @@ func TestIndexUsesSharedControlsAndGroupedCounts(t *testing.T) {
 		}
 	}
 
+	// Matched with a pattern rather than a literal so re-indenting the template cannot
+	// fail a test that is really about which group each unit belongs to.
+	grouped := func(unit, group string) bool {
+		pattern := regexp.MustCompile(`data-group="` + group + `"\s+name="attacker_` + regexp.QuoteMeta(unit) + `"`)
+		return pattern.MatchString(body)
+	}
 	for _, unit := range []string{"fighter", "destroyer", "cruiser", "carrier", "dreadnought", "flagship", "war_sun"} {
-		want := `data-group="ship"` + "\n" + `           name="attacker_` + unit + `"`
-		if !strings.Contains(body, want) {
+		if !grouped(unit, "ship") {
 			t.Errorf("%s is not grouped as a ship", unit)
 		}
 	}
 	for _, unit := range []string{"infantry", "mech", "pds"} {
-		want := `data-group="ground"` + "\n" + `           name="attacker_` + unit + `"`
-		if !strings.Contains(body, want) {
+		if !grouped(unit, "ground") {
 			t.Errorf("%s is not grouped as a ground force", unit)
 		}
 	}
@@ -686,5 +691,54 @@ func TestResultOmitsFactionEffectsWhenThereAreNone(t *testing.T) {
 	}.Encode())
 	if strings.Contains(body, "Faction effects") {
 		t.Error("an empty faction effects section was rendered")
+	}
+}
+
+// iOS never renders spinner arrows on a number input, so the counts have to carry their
+// own buttons and ask for the numeric keypad explicitly.
+func TestUnitCountsAreUsableOnTouchDevices(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/battle/units?prefix=attacker", nil))
+	body := recorder.Body.String()
+
+	for _, want := range []string{
+		`class="stepper"`,
+		`data-step="-1"`,
+		`data-step="1"`,
+		`inputmode="numeric"`,
+		// The buttons are labelled for screen readers and skipped by the tab order,
+		// which stays on the fields themselves.
+		`aria-label="One more Dreadnought"`,
+		`aria-label="One fewer Dreadnought"`,
+		`tabindex="-1"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("unit counts are missing %q", want)
+		}
+	}
+
+	// Every count needs a pair of buttons, or some units are unusable on a phone.
+	counts := strings.Count(body, `class="control count"`)
+	steps := strings.Count(body, `class="step"`)
+	if counts == 0 || steps != counts*2 {
+		t.Errorf("%d counts have %d step buttons, want %d", counts, steps, counts*2)
+	}
+}
+
+// The keypad hint has to reach the other numeric fields too.
+func TestNumericFieldsRequestTheNumericKeypad(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	newTestApp(t).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := recorder.Body.String()
+
+	numeric := regexp.MustCompile(`<input[^>]*type="number"[^>]*>`)
+	fields := numeric.FindAllString(body, -1)
+	if len(fields) == 0 {
+		t.Fatal("no number fields were rendered")
+	}
+	for _, field := range fields {
+		if !strings.Contains(field, `inputmode="numeric"`) {
+			t.Errorf("number field lacks a keypad hint: %s", field)
+		}
 	}
 }

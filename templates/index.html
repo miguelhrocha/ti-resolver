@@ -132,7 +132,26 @@
                  end
                end
                set #{{.Prefix}}-tally-ships.textContent to ships
-               set #{{.Prefix}}-tally-ground.textContent to ground">
+               set #{{.Prefix}}-tally-ground.textContent to ground
+             on click
+               -- Delegated from the fieldset because the rows themselves are replaced
+               -- whenever the faction changes.
+               set stepped to (the target of the event).closest('.step')
+               if stepped is not null
+                 set field to stepped.parentElement.querySelector('input.count')
+                 if field.value is '' set field.value to '0' end
+                 set amount to (field.value as Int) + ((the @data-step of stepped) as Int)
+                 if amount < 0 set amount to 0 end
+                 if amount > 99 set amount to 99 end
+                 set field.value to amount
+                 send tally to me
+               end
+             on focusin
+               -- A field still showing 0 should be replaced by whatever is typed next.
+               set field to the target of the event
+               if field matches .count and field.value is '0'
+                 call field.select()
+               end">
   <legend class="sr-only">{{.Label}}</legend>
 
   <header class="fleet-head">
@@ -324,7 +343,8 @@
     </label>
     <label class="field">
       <span class="field-label">…or when ships drop to</span>
-      <input class="control" type="number" name="{{.Prefix}}_retreat_ships" value="0" min="0" max="99">
+      <input class="control" type="number" name="{{.Prefix}}_retreat_ships" value="0" min="0" max="99"
+             inputmode="numeric" enterkeyhint="done" autocomplete="off">
     </label>
   </div>
   <p class="field-help">A retreat is announced at the start of a round and carried out at that round&#39;s Retreat step. The defender announces first, which blocks the attacker from announcing one that round. Ships that withdraw count as survivors, not losses. A ship threshold of 0 disables that check.</p>
@@ -423,7 +443,7 @@
 
 {{define "unit-input"}}
 <div class="unit{{if .Unique}} unique{{end}}">
-  <label class="unit-main">
+  <div class="unit-main">
     {{if .Image}}
       <img class="unit-art" src="{{.Image}}" alt="">
     {{else}}
@@ -444,10 +464,17 @@
         </span>
       {{end}}
     </span>
-    <input class="control count" type="number" data-group="{{.Group}}"
-           name="{{.Prefix}}_{{.Unit}}" value="{{.Count}}" min="0" max="99"
-           aria-label="{{.Profile.Name}} count">
-  </label>
+    <div class="stepper">
+      <button type="button" class="step" data-step="-1" tabindex="-1"
+              aria-label="One fewer {{.Profile.Name}}">&minus;</button>
+      <input class="control count" type="number" data-group="{{.Group}}"
+             name="{{.Prefix}}_{{.Unit}}" value="{{.Count}}" min="0" max="99"
+             inputmode="numeric" enterkeyhint="done" autocomplete="off"
+             aria-label="{{.Profile.Name}} count">
+      <button type="button" class="step" data-step="1" tabindex="-1"
+              aria-label="One more {{.Profile.Name}}">+</button>
+    </div>
+  </div>
   {{if .Profile.CanUpgrade}}
     <label class="upgrade">
       <input type="checkbox" name="{{.Prefix}}_upgrade_{{.Unit}}"{{if .Upgraded}} checked{{end}}>

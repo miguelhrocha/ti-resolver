@@ -18,14 +18,20 @@ import (
 
 type App struct {
 	templates *template.Template
-	static    fs.FS
-	icons     fs.FS
 	iconIndex map[string]string
 	random    io.Reader
+	// Assets are read, hashed and compressed once in New, so the embedded filesystems
+	// themselves are not needed again after start-up.
+	staticAssets map[string]staticAsset
+	iconAssets   map[string]staticAsset
 }
 
 type pageData struct {
-	Sides []forceData
+	Sides     []forceData
+	Canonical string
+	// SocialImage is empty unless a card image has actually been supplied. An og:image
+	// pointing at a missing file is worse than none: the platforms cache the failure.
+	SocialImage string
 }
 
 type forceData struct {
@@ -270,12 +276,25 @@ func New(templatesFS, staticFS, iconsFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
+	// Compressing and hashing the assets once at startup keeps it off the request path
+	// entirely: every visitor is then served bytes that are already prepared.
+	staticAssets, err := precompress(staticFS)
+	if err != nil {
+		return nil, fmt.Errorf("prepare static assets: %w", err)
+	}
+	var iconAssets map[string]staticAsset
+	if iconsFS != nil {
+		if iconAssets, err = precompress(iconsFS); err != nil {
+			return nil, fmt.Errorf("prepare icon assets: %w", err)
+		}
+	}
+
 	return &App{
-		templates: templates,
-		static:    staticFS,
-		icons:     iconsFS,
-		iconIndex: iconIndex,
-		random:    rand.Reader,
+		templates:    templates,
+		iconIndex:    iconIndex,
+		random:       rand.Reader,
+		staticAssets: staticAssets,
+		iconAssets:   iconAssets,
 	}, nil
 }
 
@@ -286,14 +305,17 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /battle/units", a.unitRows)
 	mux.HandleFunc("GET /healthz", health)
 	mux.HandleFunc("GET /robots.txt", robots)
+	mux.HandleFunc("GET /sitemap.xml", sitemap)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/static/icon.svg", http.StatusMovedPermanently)
 	})
-	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheable(http.FileServerFS(a.static))))
-	if a.icons != nil {
-		mux.Handle("GET /icons/", http.StripPrefix("/icons/", cacheable(http.FileServerFS(a.icons))))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheable(serveStatic(a.staticAssets))))
+	if a.iconAssets != nil {
+		mux.Handle("GET /icons/", http.StripPrefix("/icons/", cacheable(serveStatic(a.iconAssets))))
 	}
-	return secureHeaders(mux)
+	// Static assets carry their own pre-compressed bodies, so only the rendered HTML is
+	// compressed on the way out.
+	return secureHeaders(compressResponses(mux))
 }
 
 // health is a cheap readiness probe, so a platform health check does not have to render
@@ -302,11 +324,6 @@ func health(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, "ok")
-}
-
-func robots(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = io.WriteString(w, "User-agent: *\nAllow: /\nDisallow: /healthz\n")
 }
 
 // cacheable lets browsers reuse the assets between visits. Embedded files carry a zero
@@ -412,7 +429,21 @@ func (a *App) unitRows(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) index(w http.ResponseWriter, _ *http.Request) {
+// socialImage returns the absolute URL of the share card, or an empty string when the
+// deployment has not supplied one. The file is optional so the repository does not have
+// to carry a large binary that most self-hosters would replace anyway.
+func (a *App) socialImage(r *http.Request) string {
+	if _, ok := a.staticAssets[socialImageName]; !ok {
+		return ""
+	}
+	base := baseURL(r)
+	if base == "" {
+		return ""
+	}
+	return base + "/static/" + socialImageName
+}
+
+func (a *App) index(w http.ResponseWriter, r *http.Request) {
 	base := forceData{
 		ShipOrder:      combat.ShipOrder,
 		GroundOrder:    combat.GroundOrder,
@@ -437,7 +468,9 @@ func (a *App) index(w http.ResponseWriter, _ *http.Request) {
 	defender.Blurb = "Fires Space Cannon Defense and announces retreats before the attacker."
 
 	if err := a.templates.ExecuteTemplate(w, "index.html", pageData{
-		Sides: []forceData{attacker, defender},
+		Sides:       []forceData{attacker, defender},
+		Canonical:   canonicalURL(r),
+		SocialImage: a.socialImage(r),
 	}); err != nil {
 		http.Error(w, "render page", http.StatusInternalServerError)
 	}

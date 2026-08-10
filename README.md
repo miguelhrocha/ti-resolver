@@ -233,6 +233,45 @@ unique unit, then the generic unit glyph. A partial set is fine.
 
 The directory is read at runtime and is never embedded in the binary or committed. `icons/` is listed in `.gitignore` to make accidental commits harder.
 
+## Deploying
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8080` | Port to listen on |
+| `TI_ICON_DIR` | unset | Directory of artwork to serve, as above |
+| `TI_BASE_URL` | derived from the request | Public origin used for the canonical link, `og:url`, and the sitemap |
+
+`TI_BASE_URL` is only needed when the public address is not something the request
+describes. Normally the origin is read from the request, honouring `X-Forwarded-Proto`
+and `X-Forwarded-Host` so it is correct behind a TLS-terminating proxy. A `Host` that is
+not a plausible hostname is refused rather than written into the page, so a poisoned
+header cannot plant a canonical link pointing somewhere else.
+
+### Page weight
+
+Responses are gzipped, which takes a first visit from roughly 218 KB to 47 KB. Embedded
+assets are compressed once at start-up rather than per request, and each is served with an
+ETag derived from its contents, so a returning visitor revalidates into an empty `304`
+instead of downloading the bundle again.
+
+There is no build step and no minification. Most of what minifying would remove is
+already handled by compression: htmx ships minified, and gzipping the hand-written CSS
+and JavaScript removes about 73% of them on its own. Minifying the remainder as well
+would save roughly a further 6 KB, which is not worth either a build step or a
+hand-rolled minifier in a project with no dependencies.
+
+### Search engines and link previews
+
+The page carries a canonical link, a description, and Open Graph and Twitter card tags,
+and the app serves `/robots.txt` and `/sitemap.xml`. The `/battle/` routes return
+fragments meant to be swapped into the page, so they are disallowed to crawlers: indexed
+on their own they would appear as bodiless results.
+
+To get a large image when the link is shared, drop a 1200x630 PNG at
+`static/social-card.png` and rebuild. A screenshot of a resolved battle works well. The
+tags adjust to it automatically, and while the file is absent no `og:image` is advertised
+at all, because platforms cache a failed image fetch.
+
 ## Contributing
 
 Rules disagreements are the most valuable kind of issue. Include the seed printed with

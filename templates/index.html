@@ -4,11 +4,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TI Battle Resolver</title>
+  <title>Twilight Imperium Battle Resolver — TI4 Combat Calculator</title>
   <meta name="description" content="Resolve a full Twilight Imperium 4th Edition activation: space cannon, anti-fighter barrage, every combat round, and the invasion sequence, with faction abilities, flagships, technology, action cards and laws.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#05070f">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  {{with .Canonical}}<link rel="canonical" href="{{.}}">{{end}}
+
+  <!-- Open Graph and Twitter cards decide how the page looks when it is pasted into a
+       Discord or Reddit thread, which is where a tool like this actually gets found. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TI Battle Resolver">
+  <meta property="og:title" content="Twilight Imperium Battle Resolver">
+  <meta property="og:description" content="Roll a whole TI4 activation at once: Space Cannon Offense, Anti-Fighter Barrage, every round of space combat, and the complete invasion sequence.">
+  {{with .Canonical}}<meta property="og:url" content="{{.}}">{{end}}
+  {{with .SocialImage}}
+    <meta property="og:image" content="{{.}}">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+  {{else}}
+    <meta name="twitter:card" content="summary">
+  {{end}}
+  <meta name="twitter:title" content="Twilight Imperium Battle Resolver">
+  <meta name="twitter:description" content="Roll a whole TI4 activation at once, with faction abilities, flagships, technology, action cards and laws.">
   <!-- htmx otherwise injects a <style> element for its indicator defaults, which a
        strict style-src policy blocks. This page styles .htmx-request itself. The
        response rules add 4xx and 5xx, which htmx by default refuses to swap: without

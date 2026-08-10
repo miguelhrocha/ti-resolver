@@ -190,7 +190,18 @@
   // Dragging uses pointer events rather than the HTML5 drag-and-drop API, which iOS
   // Safari does not implement at all. Pointer events cover mouse, touch and pen with
   // one code path. The arrow buttons remain the keyboard-accessible way to reorder.
+  //
+  // The whole row is a drag target, which on a touch screen collides with scrolling:
+  // dragging a row down and scrolling the page down are the same gesture. So a touch
+  // has to hold the row still before it is picked up, the way list reordering works
+  // natively on both phone platforms. A mouse has no such conflict and picks the row up
+  // as soon as it moves. The grip is still an immediate handle for either input.
   let drag = null;
+  let pending = null;
+  let swallowClick = false;
+
+  const HOLD_MS = 220;
+  const SLOP_PX = 8;
 
   // The item's top edge if it were not translated, which moves every time the drag
   // reorders the list underneath it.
@@ -202,18 +213,37 @@
     return top;
   };
 
-  const startDrag = (event, grip) => {
-    const item = grip.closest('.casualty-item');
+  const clearPending = () => {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.item.classList.remove('holding');
+    pending = null;
+  };
+
+  const startDrag = (item, clientY, pointerId) => {
     const list = item.parentElement;
-    drag = { item, list, grabOffset: event.clientY - item.getBoundingClientRect().top };
+    drag = {
+      item,
+      list,
+      pointerId,
+      grabOffset: clientY - item.getBoundingClientRect().top,
+      moved: false,
+    };
     drag.home = restingTop(item);
-    grip.setPointerCapture(event.pointerId);
-    drag.grip = grip;
-    drag.pointerId = event.pointerId;
+    item.setPointerCapture?.(pointerId);
     item.classList.add('dragging');
     list.classList.add('reordering');
-    // Stops the page scrolling under the finger while a drag is in progress.
-    event.preventDefault();
+  };
+
+  // Promotes a press that has proved itself into a real drag, grabbing the row at the
+  // point it was first pressed so it does not jump under the pointer.
+  const liftPending = () => {
+    const { item, pressY, pointerId, timer } = pending;
+    clearPending();
+    // Confirms the hold was recognised, since on a touch screen there is no cursor to
+    // change shape. Desktop browsers ignore this and do not need it.
+    if (timer) navigator.vibrate?.(8);
+    startDrag(item, pressY, pointerId);
   };
 
   const moveDrag = (event) => {
@@ -232,14 +262,20 @@
       drag.home = restingTop(item);
     }
     item.style.transform = `translateY(${event.clientY - drag.grabOffset - drag.home}px)`;
+    drag.moved = true;
   };
 
   const endDrag = () => {
-    const { item, list, grip } = drag;
+    const { item, list } = drag;
     item.style.transform = '';
     item.classList.remove('dragging');
     list.classList.remove('reordering');
-    grip.releasePointerCapture?.(drag.pointerId);
+    item.releasePointerCapture?.(drag.pointerId);
+    // A drag that finishes over an arrow button must not also click it and move the row
+    // a second time. Chrome happens to be safe already, retargeting the click to the
+    // common ancestor of the press and the release, but that is not something to rely
+    // on across engines, and a stale flag is cleared by the next press either way.
+    swallowClick = drag.moved;
     writeCasualtyOrder(list);
     drag = null;
   };
@@ -357,18 +393,78 @@
   });
 
   document.addEventListener('pointerdown', (event) => {
+    swallowClick = false;
     // Secondary buttons should not start a drag.
-    if (drag || event.button !== 0) return;
-    const grip = event.target.closest('[data-grip]');
-    if (grip) startDrag(event, grip);
+    if (drag || pending || event.button !== 0) return;
+    const item = event.target.closest?.('.casualty-item');
+    if (!item) return;
+
+    // The arrow buttons win over the drag. They are the precise way to nudge a row by
+    // one place and the only way to reorder from the keyboard, so a press that lands on
+    // one is never reinterpreted as the start of a drag.
+    if (event.target.closest('button, a, input, select, textarea')) return;
+
+    if (event.target.closest('[data-grip]')) {
+      startDrag(item, event.clientY, event.pointerId);
+      // Stops the page scrolling under the finger while a drag is in progress.
+      event.preventDefault();
+      return;
+    }
+
+    pending = {
+      item,
+      pointerId: event.pointerId,
+      pressX: event.clientX,
+      pressY: event.clientY,
+      timer: event.pointerType === 'touch' ? setTimeout(liftPending, HOLD_MS) : 0,
+    };
+    if (pending.timer) item.classList.add('holding');
   });
 
   document.addEventListener('pointermove', (event) => {
-    if (drag) moveDrag(event);
+    if (drag) {
+      moveDrag(event);
+      return;
+    }
+    if (!pending || event.pointerId !== pending.pointerId) return;
+
+    const strayed = Math.abs(event.clientY - pending.pressY) > SLOP_PX
+      || Math.abs(event.clientX - pending.pressX) > SLOP_PX;
+    if (!strayed) return;
+    if (pending.timer) {
+      // Moving before the hold is up means the gesture was a scroll all along.
+      clearPending();
+      return;
+    }
+    liftPending();
+    moveDrag(event);
   });
 
-  document.addEventListener('pointerup', () => { if (drag) endDrag(); });
-  document.addEventListener('pointercancel', () => { if (drag) endDrag(); });
+  document.addEventListener('pointerup', () => {
+    clearPending();
+    if (drag) endDrag();
+  });
+
+  document.addEventListener('pointercancel', () => {
+    clearPending();
+    if (drag) endDrag();
+  });
+
+  // Once a row has been picked up the page must not scroll out from under it.
+  // touch-action cannot express this on its own, because the row has to stay scrollable
+  // right up until the hold completes.
+  document.addEventListener('touchmove', (event) => {
+    if (drag) event.preventDefault();
+  }, { passive: false });
+
+  // Capture phase, so this runs before the delegated click handlers below it.
+  document.addEventListener('click', (event) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    if (!event.target.closest?.('.casualty-item')) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
 
   tallyAll();
 })();

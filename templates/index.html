@@ -252,7 +252,7 @@
   <details class="advanced">
     <summary>Advanced · casualty priority</summary>
     <div class="advanced-body">
-      <p class="field-help">Units are destroyed from the top of this list down, and Sustain Damage is used from the bottom up. Reorder it to override which units this side loses first. Opposing effects that restrict casualties, such as Graviton Laser System or the L1Z1X [0.0.1], still take precedence.</p>
+      <p class="field-help">Units are destroyed from the top of this list down, and Sustain Damage is used from the bottom up. Reorder it to override which units this side loses first: drag a row, or use its arrows. On a touch screen, hold a row briefly to pick it up. Opposing effects that restrict casualties, such as Graviton Laser System or the L1Z1X [0.0.1], still take precedence.</p>
       <input type="hidden" name="{{.Prefix}}_casualty_order" id="{{.Prefix}}-casualty-order" value="{{$default}}">
       <ol class="casualty-list" id="{{.Prefix}}-casualty-list"
           data-prefix="{{.Prefix}}" data-default="{{$default}}">

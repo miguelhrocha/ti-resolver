@@ -175,7 +175,7 @@ The reason given names the real cause, checked in order: the attacker retreated,
 
 By default the resolver assigns hits from the lowest-value eligible unit upward. The advanced panel on each side lets you reorder that priority list, which also flips the Sustain Damage order so your most-protected units sustain first.
 
-Reorder it by dragging a row with its ⠿ handle, or with the ↑ / ↓ buttons on each row. Both work on desktop and on touch screens, and "Reset to default" restores the original order.
+Reorder it by dragging any part of a row, or with the ↑ / ↓ buttons on each row. On a touch screen a row is picked up by holding it briefly, which is what keeps a downward drag distinct from scrolling the page; the ⠿ handle skips the hold and drags immediately. The arrow buttons always take precedence over the drag, so they stay reliable for nudging a row one place and are the way to reorder from the keyboard. "Reset to default" restores the original order.
 
 Restrictions imposed by your opponent still outrank your own preference. Graviton Laser System and the L1Z1X [0.0.1] force non-fighter casualties regardless of how you order the list.
 

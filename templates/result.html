@@ -123,8 +123,8 @@
                 </section>
               {{end}}
               <div class="round-sides">
-                {{template "phase-side" (phaseSide "Attacker" (index $.Sides "Attacker") .Phase.Attacker $.Result.AttackerNames)}}
-                {{template "phase-side" (phaseSide "Defender" (index $.Sides "Defender") .Phase.Defender $.Result.DefenderNames)}}
+                {{template "phase-side" (phaseSide "Attacker" (index $.Sides "Attacker") .Phase.Attacker $.Result.AttackerNames .AttackerBefore)}}
+                {{template "phase-side" (phaseSide "Defender" (index $.Sides "Defender") .Phase.Defender $.Result.DefenderNames .DefenderBefore)}}
               </div>
             </details>
           </li>
@@ -165,11 +165,22 @@
 <section data-side="{{lower .Label}}">
   <h4>
     <span class="phase-side-name">{{.Label}}{{if .Faction}} <span class="phase-side-faction">{{.Faction}}</span>{{end}}</span>
+    {{if eq .Before .After}}
+      <span class="strength" aria-label="{{.After}} units, unchanged by this window">{{.After}}</span>
+    {{else}}
+      <span class="strength changed{{if .Lost}} bloodied{{end}}"
+            aria-label="{{.Before}} units before this window, {{.After}} after{{if .Lost}}, {{.Lost}} destroyed{{end}}">
+        <span class="strength-before">{{.Before}}</span>
+        <span class="strength-arrow" aria-hidden="true">&rarr;</span>
+        <span class="strength-after">{{.After}}</span>
+        {{if .Lost}}<span class="strength-delta">&minus;{{.Lost}}</span>{{end}}
+      </span>
+    {{end}}
     {{if .Side.Dice}}<span class="hits">{{.Side.Hits}} {{if eq .Side.Hits 1}}hit{{else}}hits{{end}}</span>{{end}}
   </h4>
   {{if .Side.Dice}}{{template "dice" (diceList .Side.Dice .Names)}}{{end}}
   {{if hasDamage .Side.Damage}}{{template "damage" (damageList .Side.Damage .Names)}}{{end}}
-  <div class="remaining">{{template "unit-list" (unitList .Side.Remaining .Names)}}</div>
+  <div class="remaining">{{template "unit-deltas" (unitDeltas .BeforeUnits .Side.Remaining .Names)}}</div>
 </section>
 {{end}}
 
@@ -201,13 +212,60 @@
 
 {{define "damage"}}
 {{$names := .Names}}
-<p class="damage">
-  {{if .Damage.Cancelled}}{{.Damage.Cancelled}} cancelled · {{end}}
-  {{range $unit, $count := .Damage.Sustained}}{{if $count}}{{$count}} {{nameOf $names $unit}} sustained · {{end}}{{end}}
-  {{range $unit, $count := .Damage.Repaired}}{{if $count}}{{$count}} {{nameOf $names $unit}} repaired · {{end}}{{end}}
-  {{range $unit, $count := .Damage.Destroyed}}{{if $count}}{{$count}} {{nameOf $names $unit}} destroyed · {{end}}{{end}}
-  {{if .Damage.Unassigned}}{{.Damage.Unassigned}} excess{{end}}
-</p>
+{{if unitCount .Damage.Destroyed}}
+  <p class="phase-losses">
+    <span class="phase-losses-label">Destroyed</span>
+    {{range $unit, $count := .Damage.Destroyed}}
+      {{if $count}}
+        <span class="phase-lost">
+          {{$art := unitIcon $unit}}
+          {{if $art}}
+            <img class="unit-chip" src="{{$art}}" alt="">
+          {{else}}
+            <svg class="unit-chip" aria-hidden="true"><use href="#u-{{$unit}}"></use></svg>
+          {{end}}
+          <strong>{{$count}}×</strong> {{nameOf $names $unit}}
+        </span>
+      {{end}}
+    {{end}}
+  </p>
+{{end}}
+{{if hasNotes .Damage}}
+  <p class="damage">
+    {{if .Damage.Cancelled}}<span>{{.Damage.Cancelled}} cancelled</span>{{end}}
+    {{range $unit, $count := .Damage.Sustained}}{{if $count}}<span>{{$count}} {{nameOf $names $unit}} sustained</span>{{end}}{{end}}
+    {{range $unit, $count := .Damage.Repaired}}{{if $count}}<span>{{$count}} {{nameOf $names $unit}} repaired</span>{{end}}{{end}}
+    {{if .Damage.Unassigned}}<span>{{.Damage.Unassigned}} excess</span>{{end}}
+  </p>
+{{end}}
+{{end}}
+
+{{define "unit-deltas"}}
+<ul class="unit-list">
+  {{if .Empty}}<li class="unit-gone">None</li>{{end}}
+  {{range .Deltas}}
+    <li{{if .Changed}} class="unit-changed"{{end}}>
+      {{$art := unitIcon .Unit}}
+      {{if $art}}
+        <img class="unit-chip" src="{{$art}}" alt="">
+      {{else}}
+        <svg class="unit-chip" aria-hidden="true"><use href="#u-{{.Unit}}"></use></svg>
+      {{end}}
+      {{if .Changed}}
+        <span class="unit-delta"
+              aria-label="{{.Before}} {{.Name}} before this window, {{.After}} after">
+          <span class="unit-before">{{.Before}}</span>
+          <span class="unit-arrow" aria-hidden="true">&rarr;</span>
+          <strong class="unit-after">{{.After}}&times;</strong>
+        </span>
+        {{.Name}}
+        {{if .Lost}}<span class="unit-lost">&minus;{{.Lost}}</span>{{end}}
+      {{else}}
+        <strong>{{.After}}&times;</strong> {{.Name}}
+      {{end}}
+    </li>
+  {{end}}
+</ul>
 {{end}}
 
 {{define "unit-list"}}

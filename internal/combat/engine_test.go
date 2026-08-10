@@ -1860,3 +1860,89 @@ func TestAntimassDeflectorsIsReportedAgainstTheShooter(t *testing.T) {
 		t.Errorf("detail %q does not name the side whose dice were reduced", effect.Detail)
 	}
 }
+
+// The log shows each window as a before and after count, and it derives the before by
+// adding back what the window destroyed. That only reads as a continuous story if a
+// force never changes size for any reason other than losing units: the strength one
+// window ends with has to be the strength the next one starts with. A future rule that
+// added or moved units without recording them as destroyed would silently make the
+// running total jump.
+func TestAForceOnlyEverShrinksByWhatAWindowDestroyed(t *testing.T) {
+	battles := map[string]Battle{
+		"space and invasion": {
+			Attacker: Force{Name: "A", Units: map[UnitType]int{Dreadnought: 2, Cruiser: 2, Fighter: 4, Carrier: 1, Infantry: 3},
+				Technologies: []string{"assault-cannon", "plasma-scoring"}},
+			Defender: Force{Name: "D", Units: map[UnitType]int{Destroyer: 2, Fighter: 3, PDS: 2, Infantry: 3, Cruiser: 1},
+				Technologies: []string{"magen-defense-grid", "duranium-armor"}},
+			Invade: true,
+		},
+		"over capacity": {
+			Attacker: Force{Name: "A", Units: map[UnitType]int{Carrier: 1, Fighter: 8, Infantry: 6}},
+			Defender: Force{Name: "D", Units: map[UnitType]int{Destroyer: 2, PDS: 1, Infantry: 2}},
+			Invade:   true,
+		},
+		"bombardment wipes the planet": {
+			Attacker: Force{Name: "A", Units: map[UnitType]int{Dreadnought: 4, Carrier: 1, Infantry: 4},
+				Technologies: []string{"x-89-bacterial-weapon"}},
+			Defender: Force{Name: "D", Units: map[UnitType]int{Infantry: 5}},
+			Invade:   true,
+		},
+		"retreat": {
+			Attacker: Force{Name: "A", Units: map[UnitType]int{Cruiser: 3, Fighter: 2}, Retreat: Retreat{Round: 2}},
+			Defender: Force{Name: "D", Units: map[UnitType]int{Dreadnought: 2, Fighter: 3}},
+		},
+	}
+
+	for name, battle := range battles {
+		t.Run(name, func(t *testing.T) {
+			for seed := int64(0); seed < 25; seed++ {
+				result, err := Resolve(battle, rand.New(rand.NewSource(seed)))
+				if err != nil {
+					t.Fatalf("seed %d: %v", seed, err)
+				}
+				for _, side := range []struct {
+					name  string
+					start map[UnitType]int
+					pick  func(Phase) PhaseSide
+				}{
+					{"attacker", battle.Attacker.Units, func(p Phase) PhaseSide { return p.Attacker }},
+					{"defender", battle.Defender.Units, func(p Phase) PhaseSide { return p.Defender }},
+				} {
+					// The log reads each window as "what stood here before" against "what
+					// stands here now", chaining one window's survivors into the next
+					// window's opening count. A force may shrink by dying or by retreating,
+					// but it must never grow, and it must never destroy units it never had.
+					before := side.start
+					for _, phase := range result.Phases {
+						current := side.pick(phase)
+						for _, unit := range UnitOrder {
+							was, is := before[unit], current.Remaining[unit]
+							destroyed := current.Damage.Destroyed[unit]
+							if is > was {
+								t.Fatalf("seed %d: %s entered %q with %d %s but leaves holding %d",
+									seed, side.name, phase.Name, was, unit, is)
+							}
+							if destroyed > was {
+								t.Fatalf("seed %d: %q destroyed %d %s the %s never had (%d present)",
+									seed, phase.Name, destroyed, unit, side.name, was)
+							}
+							if was-is < destroyed {
+								t.Fatalf("seed %d: %q says the %s lost %d %s, but the count only fell from %d to %d",
+									seed, phase.Name, side.name, destroyed, unit, was, is)
+							}
+						}
+						before = current.Remaining
+					}
+				}
+			}
+		})
+	}
+}
+
+func countUnitsIn(units map[UnitType]int) int {
+	total := 0
+	for _, count := range units {
+		total += count
+	}
+	return total
+}

@@ -95,6 +95,12 @@ type phaseLineData struct {
 	AttackerRolls bool
 	DefenderRolls bool
 	Phase         combat.Phase
+	// AttackerBefore and DefenderBefore are each force as it stood when the window
+	// opened. They are chained from the previous window rather than derived from what
+	// this one destroyed, because a force can also leave the board by retreating, and
+	// units that withdrew are not casualties.
+	AttackerBefore map[combat.UnitType]int
+	DefenderBefore map[combat.UnitType]int
 }
 
 type factionNoteData struct {
@@ -138,6 +144,13 @@ type phaseSideData struct {
 	Faction string
 	Side    combat.PhaseSide
 	Names   map[combat.UnitType]string
+	// Before and After are the size of this force on either side of the window, and Lost
+	// is the difference. The engine reports what remains, so the strength the force went
+	// in with is recovered by adding back what the window destroyed.
+	BeforeUnits map[combat.UnitType]int
+	Before      int
+	After       int
+	Lost        int
 }
 
 // verdictData renders one outcome card. Decisive marks an outcome an actual player won,
@@ -226,9 +239,16 @@ func New(templatesFS, staticFS, iconsFS fs.FS) (*App, error) {
 			}
 			return data
 		},
-		"phaseSide": func(label, faction string, side combat.PhaseSide, names map[combat.UnitType]string) phaseSideData {
-			return phaseSideData{Label: label, Faction: faction, Side: side, Names: names}
+		"phaseSide": func(label, faction string, side combat.PhaseSide, names map[combat.UnitType]string, before map[combat.UnitType]int) phaseSideData {
+			return phaseSideData{
+				Label: label, Faction: faction, Side: side, Names: names,
+				BeforeUnits: before,
+				Before:      countUnits(before),
+				After:       countUnits(side.Remaining),
+				Lost:        countUnits(side.Damage.Destroyed),
+			}
 		},
+		"unitDeltas": unitDeltas,
 		"unitList": func(units map[combat.UnitType]int, names map[combat.UnitType]string) unitListData {
 			return unitListData{Units: units, Names: names}
 		},
@@ -258,6 +278,7 @@ func New(templatesFS, staticFS, iconsFS fs.FS) (*App, error) {
 			}
 			return total
 		},
+		"hasNotes": hasNotes,
 		"hasDamage": func(damage combat.Damage) bool {
 			if damage.Cancelled > 0 || damage.Unassigned > 0 {
 				return true
@@ -379,6 +400,84 @@ func servedOverTLS(r *http.Request) bool {
 		proto = proto[:index]
 	}
 	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+// unitDeltaData is one unit type as a window changed it: how many stood at the start,
+// how many remain, and how many of the difference were destroyed rather than withdrawn.
+type unitDeltaData struct {
+	Unit   combat.UnitType
+	Name   string
+	Before int
+	After  int
+	Lost   int
+}
+
+// Changed reports whether the window touched this unit type at all.
+func (d unitDeltaData) Changed() bool { return d.Before != d.After }
+
+type unitDeltaListData struct {
+	Deltas []unitDeltaData
+	// Empty is true when the force is gone, so the list can say so rather than render
+	// nothing at all.
+	Empty bool
+}
+
+// unitDeltas pairs what a force has left with what it started the window holding, so a
+// row can read "3 Fighter, one destroyed, 2 left" instead of only showing the survivors.
+// A unit type wiped out entirely is absent from Remaining, so the two maps are merged
+// rather than iterating either one alone: otherwise the last of a type would vanish from
+// the log in the very window that killed it.
+func unitDeltas(before, after map[combat.UnitType]int, names map[combat.UnitType]string) unitDeltaListData {
+	list := unitDeltaListData{Empty: true}
+	for _, unit := range combat.UnitOrder {
+		start, end := before[unit], after[unit]
+		if start == 0 && end == 0 {
+			continue
+		}
+		name := names[unit]
+		if name == "" {
+			name = combat.BaseProfiles[unit].Name
+		}
+		lost := start - end
+		if lost < 0 {
+			lost = 0
+		}
+		list.Deltas = append(list.Deltas, unitDeltaData{
+			Unit: unit, Name: name, Before: start, After: end, Lost: lost,
+		})
+		if end > 0 {
+			list.Empty = false
+		}
+	}
+	return list
+}
+
+// countUnits totals a unit map. Every unit on the board counts, not just ships: during
+// the invasion the losses that matter are infantry, and a count that ignored them would
+// stay flat through the whole ground combat.
+func countUnits(units map[combat.UnitType]int) int {
+	total := 0
+	for _, count := range units {
+		total += count
+	}
+	return total
+}
+
+// hasNotes reports whether anything is left to say about a window once the units it
+// destroyed have been listed on their own. Without it the secondary line would render as
+// an empty paragraph in every window whose only outcome was a loss.
+func hasNotes(damage combat.Damage) bool {
+	if damage.Cancelled > 0 || damage.Unassigned > 0 {
+		return true
+	}
+	for _, counts := range []map[combat.UnitType]int{damage.Sustained, damage.Repaired} {
+		for _, count := range counts {
+			if count > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // occupiesCapacity reports whether a unit takes up room in a fleet rather than providing
@@ -514,7 +613,7 @@ func (a *App) resolve(w http.ResponseWriter, r *http.Request) {
 		Verdicts: verdicts(result, factionsByRole(battle)),
 		Factions: factionNotes(battle),
 		Sides:    factionsByRole(battle),
-		Log:      buildLog(result.Phases),
+		Log:      buildLog(result.Phases, battle),
 	}); err != nil {
 		http.Error(w, "render result", http.StatusInternalServerError)
 	}
@@ -585,21 +684,27 @@ func phaseRound(name string) int {
 // buildLog groups consecutive phases that share an arena into one stage. Consecutive
 // runs are used rather than one bucket per arena because the activation is a sequence:
 // reordering it to put every space phase together would misreport the order of play.
-func buildLog(phases []combat.Phase) []stageData {
+func buildLog(phases []combat.Phase, battle combat.Battle) []stageData {
 	var stages []stageData
+	// The first window opens on the fleets as they were entered; every later one opens
+	// on whatever the previous window left behind.
+	attackerBefore, defenderBefore := battle.Attacker.Units, battle.Defender.Units
 	for i, phase := range phases {
 		arena := phaseArena(phase.Name)
 		line := phaseLineData{
-			Step:          i + 1,
-			Name:          phase.Name,
-			Description:   phase.Description,
-			Round:         phaseRound(phase.Name),
-			AttackerHits:  phase.Attacker.Hits,
-			DefenderHits:  phase.Defender.Hits,
-			AttackerRolls: len(phase.Attacker.Dice) > 0,
-			DefenderRolls: len(phase.Defender.Dice) > 0,
-			Phase:         phase,
+			Step:           i + 1,
+			Name:           phase.Name,
+			Description:    phase.Description,
+			Round:          phaseRound(phase.Name),
+			AttackerHits:   phase.Attacker.Hits,
+			DefenderHits:   phase.Defender.Hits,
+			AttackerRolls:  len(phase.Attacker.Dice) > 0,
+			DefenderRolls:  len(phase.Defender.Dice) > 0,
+			Phase:          phase,
+			AttackerBefore: attackerBefore,
+			DefenderBefore: defenderBefore,
 		}
+		attackerBefore, defenderBefore = phase.Attacker.Remaining, phase.Defender.Remaining
 		if len(stages) == 0 || stages[len(stages)-1].Arena != arena {
 			stages = append(stages, stageData{Arena: arena, Label: stageLabels[arena]})
 		}

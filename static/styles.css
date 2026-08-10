@@ -1165,6 +1165,35 @@ button.primary:hover { filter: brightness(1.08); }
   opacity: .9;
 }
 
+/* A running strength readout answers "is this side actually being worn down" without
+   adding up the destroyed rows by hand. An unchanged window shows the bare count, so the
+   arrow form is a signal in itself: it only ever appears when something died. */
+.strength {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: .25rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: .08rem .45rem;
+  color: var(--faint);
+  font-size: .68rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+}
+
+/* A force can also shrink by withdrawing, so the red tint is reserved for windows that
+   actually killed something. */
+.strength.bloodied {
+  border-color: rgb(255 119 144 / 35%);
+  background: rgb(255 119 144 / 8%);
+}
+
+.strength-before { color: var(--muted); }
+.strength-arrow { color: var(--faint); }
+.strength-after { color: var(--text); font-weight: 800; }
+.strength-delta { color: var(--danger); font-weight: 800; }
+
 .hits {
   flex: none;
   border-radius: 999px;
@@ -1180,6 +1209,34 @@ button.primary:hover { filter: brightness(1.08); }
 .lost-count { flex: none; color: var(--muted); font-weight: 700; }
 
 .unit-list { margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: .82rem; }
+
+/* Per-window unit rows carry their own before/after so a reader can see "3 Fighter went
+   in, 2 came out" without counting across two panels. */
+.unit-delta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.unit-before { color: var(--faint); }
+.unit-arrow { color: var(--faint); font-size: .78em; }
+.unit-after { color: var(--text); font-weight: 800; }
+
+.unit-lost {
+  flex: none;
+  border-radius: 999px;
+  padding: 0 .3rem;
+  color: var(--danger);
+  background: rgb(255 119 144 / 12%);
+  font-size: .72em;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.unit-list li.unit-changed { color: var(--text); }
+
+.unit-gone { color: var(--faint); font-style: italic; }
 
 .unit-list li {
   display: flex;
@@ -1463,11 +1520,60 @@ button.primary:hover { filter: brightness(1.08); }
   box-shadow: none;
 }
 
+/* Losing a ship is the outcome of a window that a player is actually looking for, so it
+   is pulled out of the run-on damage note and labelled. The panel is already headed with
+   a side name, and "2 Cruiser destroyed" under it reads as either what that side lost or
+   what it killed, so the label says which. */
+.phase-losses {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem .5rem;
+  margin: .5rem 0 0;
+  border-left: 2px solid var(--danger);
+  border-radius: .2rem;
+  padding: .3rem .55rem;
+  background: rgb(255 119 144 / 8%);
+  font-size: .78rem;
+}
+
+.phase-losses-label {
+  color: var(--danger);
+  font-size: .64rem;
+  font-weight: 800;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
+.phase-lost {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  color: var(--text);
+}
+
+.phase-lost strong { color: var(--danger); }
+
+/* The unit glyph inherits currentColor, so the chip has to be tinted explicitly rather
+   than picking up the side accent it sits inside. */
+.phase-lost .unit-chip { width: 1rem; height: 1rem; color: var(--danger); opacity: .9; }
+
 .damage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .15rem .5rem;
   margin: .5rem 0 0;
   color: var(--muted);
   font-size: .78rem;
   line-height: 1.5;
+}
+
+/* A separator drawn between items cannot leave a dangling one at the end, which the
+   older trailing " · " after every entry always did. */
+.damage span + span::before {
+  content: "\00b7";
+  margin-right: .5rem;
+  color: var(--faint);
 }
 
 .assumptions ul { margin: 0; padding: .75rem 1.4rem; color: var(--muted); font-size: .8rem; line-height: 1.6; }

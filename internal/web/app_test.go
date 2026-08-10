@@ -310,15 +310,16 @@ func TestResolveHonoursTheCasualtyOverride(t *testing.T) {
 		return recorder.Body.String()
 	}
 
-	if !strings.Contains(resolve(base), "Fighter destroyed") {
+	if !strings.Contains(destroyedUnits(resolve(base)), "Fighter") {
 		t.Error("by default the defender should lose fighters first")
 	}
 	overridden := resolve(protectFighters)
-	if strings.Contains(overridden, "Fighter destroyed") {
-		t.Error("the override asked for cruisers to be lost before fighters")
+	lost := destroyedUnits(overridden)
+	if strings.Contains(lost, "Fighter") {
+		t.Errorf("the override asked for cruisers to be lost before fighters, got %s", lost)
 	}
-	if !strings.Contains(overridden, "Cruiser destroyed") {
-		t.Error("expected cruisers to be destroyed under the override")
+	if !strings.Contains(lost, "Cruiser") {
+		t.Errorf("expected cruisers to be destroyed under the override, got %s", lost)
 	}
 	if !strings.Contains(overridden, "custom casualty order") {
 		t.Error("expected the assumptions to mention the custom casualty order")
@@ -981,7 +982,7 @@ func TestTheLogKeepsPhasesInOrderWithinTheirStage(t *testing.T) {
 		{Name: "Invasion · Bombardment"},
 		{Name: "Ground combat · round 1 · Assign hits"},
 	}
-	log := buildLog(phases)
+	log := buildLog(phases, combat.Battle{})
 
 	if len(log) != 2 {
 		t.Fatalf("got %d stages, want 2", len(log))
@@ -1019,7 +1020,7 @@ func TestReturningToAnArenaStartsANewStage(t *testing.T) {
 		{Name: "Space combat · round 1 · Assign hits"},
 		{Name: "Invasion · Bombardment"},
 		{Name: "After space combat · Capacity"},
-	})
+	}, combat.Battle{})
 	if len(log) != 3 {
 		t.Fatalf("got %d stages, want 3", len(log))
 	}
@@ -1052,7 +1053,7 @@ func TestAPhaseThatRolledCarriesItsScoreOnTheSummary(t *testing.T) {
 		Defender: combat.PhaseSide{Dice: []combat.Die{{Value: 2}}, Hits: 0},
 	}, {
 		Name: "Invasion · Commit Ground Forces",
-	}})
+	}}, combat.Battle{})
 
 	rolled := log[0].Phases[0]
 	if !rolled.AttackerRolls || !rolled.DefenderRolls {
@@ -1158,11 +1159,14 @@ func TestStrandedGroundForcesAreExplainedInTheLog(t *testing.T) {
 	for _, want := range []string{
 		"After space combat · Capacity",
 		"no ships left with capacity",
-		"4 Infantry destroyed",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("battle log is missing %q", want)
 		}
+	}
+	capacity := flatten(sectionOf(t, body, "After space combat · Capacity"))
+	if !strings.Contains(capacity, "<strong>4×</strong> Infantry") {
+		t.Errorf("the capacity window should report all four stranded infantry, got %s", capacity)
 	}
 }
 
@@ -1398,5 +1402,247 @@ func TestTheTechnologyDieIsSetApartInTheRenderedLog(t *testing.T) {
 	}, "&"))
 	if strings.Contains(plain, "from-tech") {
 		t.Error("a battle with no technology still marked a die as coming from a card")
+	}
+}
+
+// Each timing window has to say what it killed. The engine records losses against the
+// side that suffered them, and the panel is headed with that side's name, so the label
+// has to distinguish what a side lost from what it destroyed.
+func TestEveryWindowReportsWhatItDestroyed(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), strings.Join([]string{
+		"attacker_dreadnought=2", "attacker_cruiser=2", "attacker_fighter=4",
+		"attacker_carrier=1", "attacker_infantry=3",
+		"attacker_technologies=assault-cannon",
+		"defender_destroyer=2", "defender_fighter=3", "defender_pds=2",
+		"defender_infantry=3", "defender_cruiser=1",
+		"invade=on", "seed=7",
+	}, "&"))
+
+	if !strings.Contains(body, `class="phase-losses"`) {
+		t.Fatal("no window reports the units it destroyed")
+	}
+	if !strings.Contains(body, `class="phase-losses-label">Destroyed<`) {
+		t.Error("the losses are not labelled, so it is unclear whether a side lost or killed them")
+	}
+
+	// Assault Cannon kills a ship in a window that has no dice at all, so a log that
+	// only reported losses alongside a roll would miss it.
+	start := sectionOf(t, body, "Start of Space Combat")
+	if !strings.Contains(start, "phase-losses") || !strings.Contains(start, "Destroyer") {
+		t.Errorf("Start of Space Combat does not report the Assault Cannon kill:\n%s", start)
+	}
+}
+
+// A window where nothing died must not render an empty red band, and one where the only
+// thing to report is a loss must not render an empty note paragraph beneath it.
+func TestAWindowWithoutLossesRendersNoLossRow(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), strings.Join([]string{
+		"attacker_cruiser=1", "defender_cruiser=1", "seed=4",
+	}, "&"))
+
+	// "Announce retreats" resolves no dice and destroys nothing.
+	retreats := sectionOf(t, body, "Announce retreats")
+	if strings.Contains(retreats, "phase-losses") {
+		t.Errorf("a window where nothing died still rendered a losses row:\n%s", retreats)
+	}
+	if strings.Contains(body, `<p class="damage">`+"\n  </p>") {
+		t.Error("an empty damage note was rendered")
+	}
+}
+
+// hasNotes decides whether the secondary line appears at all. Destroyed units are listed
+// on their own now, so they must not by themselves keep the note paragraph alive.
+func TestDestroyedUnitsAloneDoNotProduceANote(t *testing.T) {
+	notes := hasNotes
+
+	if notes(combat.Damage{Destroyed: map[combat.UnitType]int{combat.Cruiser: 2}}) {
+		t.Error("destroyed units alone produced a note, which would render an empty line")
+	}
+	for name, damage := range map[string]combat.Damage{
+		"sustained":  {Sustained: map[combat.UnitType]int{combat.Dreadnought: 1}},
+		"repaired":   {Repaired: map[combat.UnitType]int{combat.Dreadnought: 1}},
+		"cancelled":  {Cancelled: 1},
+		"unassigned": {Unassigned: 1},
+	} {
+		if !notes(damage) {
+			t.Errorf("%s produced no note, so it would be dropped from the log", name)
+		}
+	}
+	if notes(combat.Damage{}) {
+		t.Error("an empty Damage produced a note")
+	}
+}
+
+// sectionOf returns the markup of the first phase whose heading contains label, up to
+// the start of the next phase, so an assertion can be scoped to one timing window
+// instead of matching anywhere in the log.
+// flatten collapses the template's indentation so an assertion can read the way the
+// markup reads on screen rather than matching incidental whitespace.
+func flatten(fragment string) string {
+	return strings.Join(strings.Fields(fragment), " ")
+}
+
+// destroyedUnits gathers every unit named in a "Destroyed" row across the whole log, so
+// a test can ask what died without caring which window did the killing.
+func destroyedUnits(body string) string {
+	var found []string
+	for rest := body; ; {
+		start := strings.Index(rest, `<span class="phase-lost">`)
+		if start < 0 {
+			return strings.Join(found, " | ")
+		}
+		rest = rest[start:]
+		end := strings.Index(rest, "</span>")
+		if end < 0 {
+			return strings.Join(found, " | ")
+		}
+		found = append(found, flatten(stripTags(rest[:end])))
+		rest = rest[end:]
+	}
+}
+
+// stripTags drops markup so a unit row reduces to the words a reader sees.
+func stripTags(fragment string) string {
+	var out strings.Builder
+	depth := 0
+	for _, r := range fragment {
+		switch {
+		case r == '<':
+			depth++
+		case r == '>':
+			if depth > 0 {
+				depth--
+			}
+		case depth == 0:
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
+func sectionOf(t *testing.T, body, label string) string {
+	t.Helper()
+	const marker = `<details class="phase"`
+	for rest := body; ; {
+		start := strings.Index(rest, marker)
+		if start < 0 {
+			t.Fatalf("no phase in the log matched %q", label)
+		}
+		rest = rest[start+len(marker):]
+		section := rest
+		if next := strings.Index(rest, marker); next >= 0 {
+			section = rest[:next]
+		}
+		if strings.Contains(section, label) {
+			return section
+		}
+	}
+}
+
+// A unit type that is wiped out entirely disappears from Remaining, so a list built from
+// the survivors alone would quietly drop it in the very window that killed it. The last
+// Destroyer must still be shown falling from 1 to 0.
+func TestAUnitTypeWipedOutStillAppearsInTheWindowThatKilledIt(t *testing.T) {
+	list := unitDeltas(
+		map[combat.UnitType]int{combat.Fighter: 3, combat.Destroyer: 1},
+		map[combat.UnitType]int{combat.Fighter: 2},
+		nil,
+	)
+
+	got := map[combat.UnitType]unitDeltaData{}
+	for _, delta := range list.Deltas {
+		got[delta.Unit] = delta
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d rows, want a row for the fighters and one for the destroyer: %+v", len(got), list.Deltas)
+	}
+	if destroyer := got[combat.Destroyer]; destroyer.Before != 1 || destroyer.After != 0 || destroyer.Lost != 1 {
+		t.Errorf("the destroyed destroyer reads %d -> %d (lost %d), want 1 -> 0 (lost 1)",
+			destroyer.Before, destroyer.After, destroyer.Lost)
+	}
+	if fighters := got[combat.Fighter]; fighters.Before != 3 || fighters.After != 2 || fighters.Lost != 1 {
+		t.Errorf("the fighters read %d -> %d (lost %d), want 3 -> 2 (lost 1)",
+			fighters.Before, fighters.After, fighters.Lost)
+	}
+	if list.Empty {
+		t.Error("two surviving fighters are not an empty force")
+	}
+}
+
+// Untouched unit types still have to be listed, but marking them as changed would put a
+// pointless "2 -> 2" on every quiet row.
+func TestAUnitTypeThatSurvivedIntactIsNotMarkedAsChanged(t *testing.T) {
+	list := unitDeltas(
+		map[combat.UnitType]int{combat.Dreadnought: 2},
+		map[combat.UnitType]int{combat.Dreadnought: 2},
+		nil,
+	)
+	if len(list.Deltas) != 1 {
+		t.Fatalf("got %d rows, want one: %+v", len(list.Deltas), list.Deltas)
+	}
+	if list.Deltas[0].Changed() {
+		t.Error("a dreadnought pair that nothing touched should not be flagged as changed")
+	}
+}
+
+// A force wiped out completely should say so rather than render an empty list that reads
+// as missing data.
+func TestAForceWithNothingLeftIsReportedAsEmpty(t *testing.T) {
+	list := unitDeltas(map[combat.UnitType]int{combat.Fighter: 2}, nil, nil)
+	if !list.Empty {
+		t.Error("a force with no survivors should be marked empty")
+	}
+	if len(list.Deltas) != 1 || list.Deltas[0].After != 0 {
+		t.Errorf("the dead fighters should still be listed falling to zero, got %+v", list.Deltas)
+	}
+}
+
+// Faction ships are renamed, and the per-window list has to use the same name as the rest
+// of the page rather than falling back to the generic profile.
+func TestUnitDeltasUseTheFactionNameForARenamedShip(t *testing.T) {
+	list := unitDeltas(
+		map[combat.UnitType]int{combat.Flagship: 1},
+		map[combat.UnitType]int{combat.Flagship: 1},
+		map[combat.UnitType]string{combat.Flagship: "Duha Menaimon"},
+	)
+	if len(list.Deltas) != 1 || list.Deltas[0].Name != "Duha Menaimon" {
+		t.Errorf("got %+v, want the flagship named Duha Menaimon", list.Deltas)
+	}
+}
+
+// The whole point of the feature: a reader should be able to see a unit type shrink
+// inside a single window without cross-referencing the panel above.
+func TestTheRenderedLogShowsAUnitTypeShrinkingWithinAWindow(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_dreadnought": {"3"},
+		"attacker_cruiser":     {"2"},
+		"defender_fighter":     {"4"},
+		"defender_destroyer":   {"2"},
+		"seed":                 {"7"},
+	}.Encode())
+
+	if !strings.Contains(body, `class="unit-delta"`) {
+		t.Fatal("no window reported a unit type changing, yet ships were destroyed")
+	}
+	if !strings.Contains(body, `class="unit-lost"`) {
+		t.Error("a window that destroyed units should show how many of that type it took")
+	}
+	if !strings.Contains(flatten(body), `<span class="unit-arrow" aria-hidden="true">&rarr;</span>`) {
+		t.Error("the before and after counts should be joined by an arrow")
+	}
+}
+
+// A quiet window must not sprout deltas, otherwise every timing window would look like a
+// bloodbath.
+func TestAWindowThatChangedNothingRendersNoDeltas(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_dreadnought": {"2"},
+		"defender_dreadnought": {"2"},
+		"seed":                 {"3"},
+	}.Encode())
+
+	opening := flatten(sectionOf(t, body, "Anti-Fighter Barrage"))
+	if strings.Contains(opening, `class="unit-delta"`) {
+		t.Errorf("no fighters were present, so the barrage window should show no change: %s", opening)
 	}
 }

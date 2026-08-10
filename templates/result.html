@@ -3,16 +3,7 @@
   <header class="result-header">
     <p class="eyebrow">Activation resolved</p>
     <div class="verdicts">
-      <div class="verdict">
-        <span class="verdict-label">Space</span>
-        <strong class="winner">{{.Result.SpaceWinner}}</strong>
-      </div>
-      {{if .Result.PlanetWinner}}
-        <div class="verdict">
-          <span class="verdict-label">Planet</span>
-          <strong class="winner">{{.Result.PlanetWinner}}</strong>
-        </div>
-      {{end}}
+      {{range .Verdicts}}{{template "verdict" .}}{{end}}
       <div class="verdict">
         <span class="verdict-label">Timing windows</span>
         <strong>{{len .Result.Phases}}</strong>
@@ -119,6 +110,20 @@
     </ul>
   </details>
 </article>
+{{end}}
+
+{{define "verdict"}}
+<div class="verdict{{if .Decisive}} decisive{{end}}">
+  <span class="verdict-label">{{.Label}}</span>
+  <strong class="winner">
+    {{if .Decisive}}<span class="emoji swords" aria-hidden="true">⚔️</span>{{end}}
+    <span class="winner-name">{{.Name}}</span>
+    {{if .Decisive}}<span class="emoji swords" aria-hidden="true">⚔️</span>{{end}}
+  </strong>
+  {{if .Decisive}}
+    <span class="victory-cry"><span class="emoji" aria-hidden="true">🏆</span> Victory</span>
+  {{end}}
+</div>
 {{end}}
 
 {{define "phase-side"}}

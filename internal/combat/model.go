@@ -196,6 +196,16 @@ type Battle struct {
 	PlanetaryShield bool
 }
 
+// DefenderHoldsPlanet reports whether the defending ground forces garrison a planet in
+// the system rather than riding in the space area. A structure can only be built on a
+// planet you control, and both the invasion step and Planetary Shield describe a planet
+// the defender holds, so any of the three keeps the defending troops on the ground.
+// The attacker is by definition moving into the system, so its ground forces are always
+// aboard ships.
+func (b Battle) DefenderHoldsPlanet() bool {
+	return b.Invade || b.PlanetaryShield || b.Defender.Units[PDS] > 0
+}
+
 type Die struct {
 	Unit   UnitType
 	Value  int

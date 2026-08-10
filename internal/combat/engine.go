@@ -3,6 +3,7 @@ package combat
 import (
 	"fmt"
 	"math/rand"
+	"strings"
 )
 
 const maxRounds = 100
@@ -45,6 +46,7 @@ func Resolve(battle Battle, rng *rand.Rand) (Result, error) {
 	resolveSpaceCannonOffense(&result, &attacker, &defender, rng)
 	resolveSpaceCombat(&result, &attacker, &defender, rng)
 	result.SpaceWinner = winnerForRole(attacker, defender, isShip)
+	resolveCapacity(&result, &attacker, &defender, battle)
 
 	if battle.Invade && result.SpaceWinner == battle.Attacker.Name {
 		resolveInvasion(&result, &attacker, &defender, battle.PlanetaryShield, rng)
@@ -86,6 +88,7 @@ func notesFor(battle Battle, result Result) []string {
 	notes := []string{
 		"Level I unit profiles are used unless that unit's upgrade technology is selected.",
 		"Technologies and faction abilities are used at every valid timing window.",
+		"Ground forces ride in the space area, so destroying every one of a side's ships also destroys the troops it was carrying. Defending ground forces garrison the planet instead whenever an invasion, a Planetary Shield, or a defending PDS puts one in play.",
 	}
 	switch {
 	case result.Retreated != "":
@@ -255,6 +258,59 @@ func withdraw(side *sideState) int {
 		side.damaged[unit] = 0
 	}
 	return withdrawn
+}
+
+// resolveCapacity settles what happens to the ground forces left in the space area once
+// space combat is over. Ground forces have no capacity of their own, so a fleet that is
+// wiped out takes every troop it was transporting down with it.
+func resolveCapacity(result *Result, attacker, defender *sideState, battle Battle) {
+	attackerDamage, attackerNote := capacityLosses(attacker, result.Retreated == attacker.force.Name, false)
+	defenderDamage, defenderNote := capacityLosses(defender, result.Retreated == defender.force.Name, battle.DefenderHoldsPlanet())
+	if attackerNote == "" && defenderNote == "" {
+		return
+	}
+
+	result.Phases = append(result.Phases, Phase{
+		Name:        "After space combat · Capacity",
+		Description: strings.TrimSpace(attackerNote + " " + defenderNote),
+		Attacker:    phaseSide(nil, 0, attackerDamage, *attacker),
+		Defender:    phaseSide(nil, 0, defenderDamage, *defender),
+	})
+}
+
+// capacityLosses destroys the ground forces a side can no longer carry and explains the
+// outcome. It only speaks when that side's fleet was destroyed: a side that never had
+// ships was never transporting anything, and a side that retreated carried its troops
+// out of the system aboard the withdrawing ships.
+func capacityLosses(side *sideState, retreated, garrisoned bool) (Damage, string) {
+	damage := newDamage()
+	carried := countRole(*side, isCarriedGroundForce)
+	fleetDestroyed := countRole(*side, isShip) == 0 && countUnits(side.force.Units, isShip, side.force) > 0
+	if carried == 0 || !fleetDestroyed {
+		return damage, ""
+	}
+	if retreated {
+		return damage, fmt.Sprintf("%s withdrew its fleet, so the %s aboard leave the system with it.",
+			side.force.Name, groundForceCount(carried))
+	}
+	if garrisoned {
+		return damage, fmt.Sprintf("%s has no ships left, but its %s garrison the planet rather than the space area, so they hold.",
+			side.force.Name, groundForceCount(carried))
+	}
+	for _, unit := range sortedUnitTypes(side.force, side.units, isCarriedGroundForce) {
+		damage.Destroyed[unit] += side.units[unit]
+		side.units[unit] = 0
+		side.damaged[unit] = 0
+	}
+	return damage, fmt.Sprintf("%s lost every ship in the system. Ground forces have no capacity of their own, so the %s it was transporting are destroyed with the fleet.",
+		side.force.Name, groundForceCount(carried))
+}
+
+func groundForceCount(count int) string {
+	if count == 1 {
+		return "1 ground force"
+	}
+	return fmt.Sprintf("%d ground forces", count)
 }
 
 func resolveStartOfSpaceCombat(result *Result, attacker, defender *sideState, rng roller) {
@@ -836,6 +892,13 @@ func isNonFighterShip(profile UnitProfile) bool {
 
 func isGroundForce(profile UnitProfile) bool {
 	return profile.GroundForce
+}
+
+// isCarriedGroundForce matches the ground forces that ride in the space area aboard
+// ships. A structure such as the Titans' Hel-Titan also counts as a ground force, but it
+// is built on a planet and never depends on a ship for capacity.
+func isCarriedGroundForce(profile UnitProfile) bool {
+	return profile.GroundForce && !profile.Structure
 }
 
 func isFighter(profile UnitProfile) bool {

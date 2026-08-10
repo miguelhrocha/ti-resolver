@@ -52,6 +52,8 @@ type resultData struct {
 	Result   combat.Result
 	Profiles map[combat.UnitType]combat.UnitProfile
 	Seed     int64
+	// Verdicts holds the outcome cards, already merged where one side won everything.
+	Verdicts []verdictData
 	// Factions records what each side's faction contributed, so the parts a visitor
 	// still has to adjudicate by hand are stated next to the outcome they affect
 	// rather than cluttering the form before anything has been rolled.
@@ -95,6 +97,14 @@ type phaseSideData struct {
 	Label string
 	Side  combat.PhaseSide
 	Names map[combat.UnitType]string
+}
+
+// verdictData renders one outcome card. Decisive marks an outcome an actual player won,
+// which is what earns the crossed swords and the victory styling.
+type verdictData struct {
+	Label    string
+	Name     string
+	Decisive bool
 }
 
 type unitListData struct {
@@ -404,9 +414,35 @@ func (a *App) resolve(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.templates.ExecuteTemplate(w, "result.html", resultData{
 		Result: result, Profiles: combat.BaseProfiles, Seed: seed,
+		Verdicts: verdicts(result),
 		Factions: factionNotes(battle),
 	}); err != nil {
 		http.Error(w, "render result", http.StatusInternalServerError)
+	}
+}
+
+// verdicts lists the outcome cards. Winning the space combat and then taking the planet
+// is one story, not two, so when the same side wins both they are merged: repeating the
+// name in a second identical card says nothing the first did not.
+func verdicts(result combat.Result) []verdictData {
+	space := newVerdict("Space", result.SpaceWinner)
+	if result.PlanetWinner == "" {
+		return []verdictData{space}
+	}
+	planet := newVerdict("Planet", result.PlanetWinner)
+	if space.Decisive && planet.Decisive && space.Name == planet.Name {
+		return []verdictData{newVerdict("Space and planet", space.Name)}
+	}
+	return []verdictData{space, planet}
+}
+
+// newVerdict decides whether an outcome is worth celebrating. A draw or an unclaimed
+// planet is still an outcome, but nobody won it, so it gets no swords.
+func newVerdict(label, name string) verdictData {
+	return verdictData{
+		Label:    label,
+		Name:     name,
+		Decisive: name != "" && name != "Draw" && name != "No one",
 	}
 }
 

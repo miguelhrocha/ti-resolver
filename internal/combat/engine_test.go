@@ -541,6 +541,162 @@ func TestDefenderRetreatBlocksTheAttackerAnnouncement(t *testing.T) {
 	}
 }
 
+// phaseNamed finds the phase whose name contains the given fragment.
+func phaseNamed(t *testing.T, result Result, fragment string) Phase {
+	t.Helper()
+	for _, phase := range result.Phases {
+		if strings.Contains(phase.Name, fragment) {
+			return phase
+		}
+	}
+	t.Fatalf("no phase named %q in %d phases", fragment, len(result.Phases))
+	return Phase{}
+}
+
+func TestADestroyedFleetTakesItsGroundForcesWithIt(t *testing.T) {
+	// The attacker brings troops it cannot land, and loses the fleet carrying them.
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Carrier: 1, Infantry: 4, Mech: 1}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{WarSun: 3}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SpaceWinner != "Defender" {
+		t.Fatalf("space winner = %q, want Defender", result.SpaceWinner)
+	}
+	if result.AttackerUnits[Infantry] != 0 || result.AttackerUnits[Mech] != 0 {
+		t.Fatalf("stranded ground forces survived: %v", result.AttackerUnits)
+	}
+	if result.AttackerLosses[Infantry] != 4 || result.AttackerLosses[Mech] != 1 {
+		t.Fatalf("losses = %v, want every ground force counted", result.AttackerLosses)
+	}
+
+	phase := phaseNamed(t, result, "Capacity")
+	if phase.Attacker.Damage.Destroyed[Infantry] != 4 {
+		t.Fatalf("capacity phase destroyed %d infantry, want 4", phase.Attacker.Damage.Destroyed[Infantry])
+	}
+	if !strings.Contains(phase.Description, "no capacity of their own") {
+		t.Fatalf("description = %q, want it to explain the capacity rule", phase.Description)
+	}
+}
+
+func TestDefendingGroundForcesGarrisonThePlanet(t *testing.T) {
+	// The defending fleet is wiped out, but its troops are on the planet, so the
+	// invasion still has to be fought.
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{WarSun: 3, Infantry: 4}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Carrier: 1, Infantry: 3}},
+		Invade:   true,
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SpaceWinner != "Attacker" {
+		t.Fatalf("space winner = %q, want Attacker", result.SpaceWinner)
+	}
+	phase := phaseNamed(t, result, "Capacity")
+	if len(phase.Defender.Damage.Destroyed) != 0 {
+		t.Fatalf("garrison was destroyed: %v", phase.Defender.Damage.Destroyed)
+	}
+	if !strings.Contains(phase.Description, "garrison the planet") {
+		t.Fatalf("description = %q, want it to explain the garrison", phase.Description)
+	}
+	if result.PlanetWinner == "" {
+		t.Fatal("the invasion must still be resolved against the garrison")
+	}
+}
+
+func TestADefendingFleetWithNoPlanetLosesItsGroundForces(t *testing.T) {
+	// No invasion, no shield and no PDS: nothing puts a planet under the defender, so
+	// its troops are riding in the space area like anyone else's.
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{WarSun: 3}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Carrier: 1, Infantry: 3}},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DefenderUnits[Infantry] != 0 {
+		t.Fatalf("defender infantry = %d, want 0", result.DefenderUnits[Infantry])
+	}
+	if result.DefenderLosses[Infantry] != 3 {
+		t.Fatalf("defender infantry losses = %d, want 3", result.DefenderLosses[Infantry])
+	}
+}
+
+func TestARetreatingFleetCarriesItsGroundForcesOut(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{
+			Name:    "Attacker",
+			Units:   map[UnitType]int{Carrier: 2, Infantry: 4},
+			Retreat: Retreat{Round: 1},
+		},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Dreadnought: 2}},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(6)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Retreated != "Attacker" {
+		t.Fatalf("retreated = %q, want Attacker", result.Retreated)
+	}
+	if result.AttackerUnits[Infantry] != 4 {
+		t.Fatalf("infantry = %d, want all 4 to withdraw with the fleet", result.AttackerUnits[Infantry])
+	}
+	if result.AttackerLosses[Infantry] != 0 {
+		t.Fatalf("withdrawn infantry counted as losses: %d", result.AttackerLosses[Infantry])
+	}
+	if phase := phaseNamed(t, result, "Capacity"); !strings.Contains(phase.Description, "leave the system with it") {
+		t.Fatalf("description = %q, want it to explain the withdrawal", phase.Description)
+	}
+}
+
+func TestGroundForcesThatNeverHadAFleetAreLeftAlone(t *testing.T) {
+	// A side that brought no ships was not transporting anything, so there is nothing
+	// for a capacity check to strand.
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 2}},
+		Defender: Force{Name: "Defender", Units: map[UnitType]int{Infantry: 3}},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DefenderUnits[Infantry] != 3 {
+		t.Fatalf("defender infantry = %d, want 3", result.DefenderUnits[Infantry])
+	}
+	for _, phase := range result.Phases {
+		if strings.Contains(phase.Name, "Capacity") {
+			t.Fatalf("unexpected capacity phase: %q", phase.Description)
+		}
+	}
+}
+
+func TestAHelTitanIsNotStrandedByALostFleet(t *testing.T) {
+	// The Titans' PDS counts as a ground force, but it is a structure on a planet and
+	// never depended on a ship.
+	battle := Battle{
+		Attacker: Force{Name: "Attacker", Units: map[UnitType]int{WarSun: 4}},
+		Defender: Force{
+			Name:    "Defender",
+			Faction: "titans-of-ul",
+			Units:   map[UnitType]int{Carrier: 1, PDS: 2},
+		},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(4)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DefenderUnits[PDS] != 2 {
+		t.Fatalf("Hel-Titans = %d, want 2 to survive the loss of the fleet", result.DefenderUnits[PDS])
+	}
+}
+
 func TestRetreatThresholdTriggersOnShipCount(t *testing.T) {
 	side := Force{Name: "Attacker", Units: map[UnitType]int{Cruiser: 3}, Retreat: Retreat{WhenShipsAtOrBelow: 2}}
 	if side.Retreat.Triggered(1, 3) {

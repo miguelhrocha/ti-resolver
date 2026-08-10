@@ -25,6 +25,7 @@ Both sides sit side by side and are colour-coded throughout: the attacker is gol
 - The **faction picker** is a searchable combobox that matches on faction name, flagship name, and expansion, and loads the chosen faction's flagship profile automatically.
 - The **Resolve activation** button sticks to the bottom of the viewport, so a long form never hides it.
 - The result log numbers every timing window and can be collapsed or expanded in one click.
+- A side that actually **won** gets a gold, sword-flanked victory card. Winning both the space combat and the planet is reported as a single **Space and planet** card rather than the same name twice; the two split apart again only when the outcomes differ. A draw or an unclaimed planet is reported plainly, because nobody won it.
 - The layout adapts from a phone to a desktop: the two fleets sit side by side when there
   is room and stack when there is not, and every control stays large enough to tap.
 
@@ -53,6 +54,7 @@ Leave the field empty, which is the normal case, and every resolution rolls fres
 - Every space combat round: announce retreats, make combat rolls, assign hits, and retreat
 - Invasion: Bombardment, Commit Ground Forces, Space Cannon Defense, Magen Defense Grid, ground combat, and Establish Control
 - Planetary Shield and War Sun interaction
+- A capacity check after space combat, which strands ground forces left without a ship
 
 ### Technology
 
@@ -131,9 +133,19 @@ The defender announces first, and doing so blocks the attacker from announcing a
 
 A side that is wiped out during the round it announced simply dies: there is nothing left to withdraw, and no retreat is recorded.
 
-### Destroyed units
+### Ground forces and capacity
 
-Every result page ends with a per-side tally of everything removed from the board across the whole activation, including Space Cannon, Anti-Fighter Barrage, Bombardment, and ground combat. Units are listed under their faction-specific names, which is what you need for effects that capture, salvage, or score destroyed units, such as the Vuil'raith Cabal's Devour or the Nekro Virus.
+Ground forces have no capacity of their own: they ride in the space area aboard ships. Once space combat is over the resolver runs a capacity check, and if a side lost every ship it brought, the Infantry and Mechs it was transporting are destroyed with the fleet. The battle log records this as its own **After space combat · Capacity** window, so those losses are attributed rather than appearing from nowhere.
+
+Three cases are deliberately left alone:
+
+- **Defending garrisons.** Defending ground forces stand on the planet rather than in the space area whenever a planet is in play: an invasion, a Planetary Shield, or a defending PDS. Losing the defending fleet then leaves the garrison intact and the invasion still has to be fought.
+- **Retreats.** Withdrawn ships carry their troops out of the system, so a retreating side keeps its ground forces and they never count as losses.
+- **Sides that brought no ships.** Nothing was transporting them, so nothing strands them.
+
+The Titans of Ul's Hel-Titan counts as a ground force and as a structure. Structures are built on a planet, so it is never stranded.
+
+### Destroyed units of everything removed from the board across the whole activation, including Space Cannon, Anti-Fighter Barrage, Bombardment, and ground combat. Units are listed under their faction-specific names, which is what you need for effects that capture, salvage, or score destroyed units, such as the Vuil'raith Cabal's Devour or the Nekro Virus.
 
 ### Casualty priority (advanced)
 
@@ -145,11 +157,11 @@ Restrictions imposed by your opponent still outrank your own preference. Gravito
 
 The resolver uses every eligible unit ability, commits every configured attacking ground force, retreats only when you plan one, sustains damage before destroying units, and assigns casualties from the lowest-value eligible unit upward unless you override the priority.
 
-Remaining faction abilities, leaders, relics, transport capacity, pre-combat action-card decisions, and round-by-round interactive casualty picks still require dedicated rule hooks. The engine exposes each timing window separately so those effects can be added without coupling them to the HTTP layer.
+Remaining faction abilities, leaders, relics, per-ship capacity limits, pre-combat action-card decisions, and round-by-round interactive casualty picks still require dedicated rule hooks. The engine exposes each timing window separately so those effects can be added without coupling them to the HTTP layer.
 
 ## Artwork
 
-All faction and unit icons in `templates/sprite.html` are original abstract SVG glyphs drawn for this project. They are deliberately **not** reproductions of Fantasy Flight Games artwork.
+All faction and unit icons in `templates/sprite.html` are original abstract SVG glyphs drawn for this project. They are deliberately **not** reproductions of Fantasy Flight Games artwork. The victory banner uses Unicode emoji, which are rendered by the reader's own system font and so are not bundled either.
 
 ### Why official art is not bundled
 

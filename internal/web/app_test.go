@@ -8,9 +8,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/miguelhrocha/ti-resolver/internal/combat"
 )
 
 // repoAssets uses the real templates so template errors fail the test suite.
@@ -725,6 +728,77 @@ func TestUnitCountsAreUsableOnTouchDevices(t *testing.T) {
 	}
 }
 
+// Winning the space combat and then taking the planet is one story. Two identical cards
+// said it twice, so they are merged; two different outcomes still need two cards.
+func TestVerdictsMergeOnlyWhenOneSideWinsEverything(t *testing.T) {
+	tests := []struct {
+		name   string
+		result combat.Result
+		want   []verdictData
+	}{
+		{
+			name:   "one side takes the system",
+			result: combat.Result{SpaceWinner: "Attacker", PlanetWinner: "Attacker"},
+			want:   []verdictData{{Label: "Space and planet", Name: "Attacker", Decisive: true}},
+		},
+		{
+			name:   "the planet holds against the winner of space",
+			result: combat.Result{SpaceWinner: "Attacker", PlanetWinner: "Defender"},
+			want: []verdictData{
+				{Label: "Space", Name: "Attacker", Decisive: true},
+				{Label: "Planet", Name: "Defender", Decisive: true},
+			},
+		},
+		{
+			name:   "nobody is left to claim the planet",
+			result: combat.Result{SpaceWinner: "Attacker", PlanetWinner: "No one"},
+			want: []verdictData{
+				{Label: "Space", Name: "Attacker", Decisive: true},
+				{Label: "Planet", Name: "No one"},
+			},
+		},
+		{
+			name:   "no invasion means no planet card",
+			result: combat.Result{SpaceWinner: "Attacker"},
+			want:   []verdictData{{Label: "Space", Name: "Attacker", Decisive: true}},
+		},
+		{
+			name:   "a draw is never celebrated or merged",
+			result: combat.Result{SpaceWinner: "Draw"},
+			want:   []verdictData{{Label: "Space", Name: "Draw"}},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := verdicts(test.result)
+			if !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("verdicts = %+v, want %+v", got, test.want)
+			}
+		})
+	}
+}
+
+// The merged card has to reach the page, and it must not leave a second copy behind.
+func TestASweepingWinIsReportedOnce(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_war_sun":  {"4"},
+		"attacker_infantry": {"3"},
+		"defender_fighter":  {"1"},
+		"invade":            {"on"},
+	}.Encode())
+
+	if !strings.Contains(body, "Space and planet") {
+		t.Error("a side that won everything did not get a merged verdict")
+	}
+	if count := strings.Count(body, `class="verdict decisive"`); count != 1 {
+		t.Errorf("%d victory cards, want 1", count)
+	}
+	if strings.Contains(body, `>Space<`) || strings.Contains(body, `>Planet<`) {
+		t.Error("the merged verdict left the separate cards behind")
+	}
+}
+
 // The keypad hint has to reach the other numeric fields too.
 func TestNumericFieldsRequestTheNumericKeypad(t *testing.T) {
 	recorder := httptest.NewRecorder()
@@ -739,6 +813,59 @@ func TestNumericFieldsRequestTheNumericKeypad(t *testing.T) {
 	for _, field := range fields {
 		if !strings.Contains(field, `inputmode="numeric"`) {
 			t.Errorf("number field lacks a keypad hint: %s", field)
+		}
+	}
+}
+
+// The verdict is the payoff of the whole page, so a win is celebrated.
+func TestAWinnerIsCelebratedWithSwords(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_war_sun": {"4"},
+		"defender_fighter": {"1"},
+	}.Encode())
+
+	if !strings.Contains(body, `class="verdict decisive"`) {
+		t.Error("a decisive outcome was not styled as a victory")
+	}
+	if strings.Count(body, `class="emoji swords"`) < 2 {
+		t.Error("the winner is missing its crossed swords")
+	}
+	if !strings.Contains(body, `class="victory-cry"`) {
+		t.Error("the winner is missing its victory line")
+	}
+}
+
+// A draw and an unclaimed planet are outcomes nobody won, so neither is celebrated.
+func TestAnUnwonOutcomeIsNotCelebrated(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_infantry": {"1"},
+		"defender_infantry": {"1"},
+	}.Encode())
+
+	if !strings.Contains(body, "Draw") {
+		t.Fatalf("expected a draw, got: %s", body)
+	}
+	if strings.Contains(body, "decisive") || strings.Contains(body, "swords") {
+		t.Error("a draw was celebrated as a victory")
+	}
+}
+
+// Losing the fleet strands the troops it was carrying, and the log has to say so.
+func TestStrandedGroundForcesAreExplainedInTheLog(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_carrier":  {"1"},
+		"attacker_infantry": {"4"},
+		"defender_war_sun":  {"3"},
+		"invade":            {"on"},
+	}.Encode())
+
+	for _, want := range []string{
+		"After space combat · Capacity",
+		"no capacity of their own",
+		"4 Infantry destroyed",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("battle log is missing %q", want)
 		}
 	}
 }

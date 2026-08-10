@@ -61,6 +61,34 @@ type resultData struct {
 	// Sides maps a role to the faction playing it, so the battle log can say who the
 	// attacker actually was instead of leaving both columns anonymous.
 	Sides map[string]string
+	// Log is the phase list grouped into stages for display. The engine emits one flat
+	// sequence, which reads as an undifferentiated wall of near-identical rows.
+	Log []stageData
+}
+
+// stageData is a run of consecutive phases that happen in the same place. Splitting the
+// log this way lets the space fight and the invasion be told apart at a glance instead
+// of only by reading each phase name.
+type stageData struct {
+	// Arena keys the colour and glyph, matching the verdict cards: space or planet.
+	Arena  string
+	Label  string
+	Phases []phaseLineData
+}
+
+type phaseLineData struct {
+	// Step is the phase's 1-based position in the whole activation, not within a stage,
+	// so the numbers still describe the real order of play.
+	Step        int
+	Name        string
+	Description string
+	// Round is 0 for phases that are not part of a numbered combat round.
+	Round         int
+	AttackerHits  int
+	DefenderHits  int
+	AttackerRolls bool
+	DefenderRolls bool
+	Phase         combat.Phase
 }
 
 type factionNoteData struct {
@@ -438,9 +466,99 @@ func (a *App) resolve(w http.ResponseWriter, r *http.Request) {
 		Verdicts: verdicts(result, factionsByRole(battle)),
 		Factions: factionNotes(battle),
 		Sides:    factionsByRole(battle),
+		Log:      buildLog(result.Phases),
 	}); err != nil {
 		http.Error(w, "render result", http.StatusInternalServerError)
 	}
+}
+
+// arenaSpace and arenaPlanet key both the verdict cards and the battle log, so a stage
+// in the log is tinted the same colour as the card reporting who won it.
+const (
+	arenaSpace  = "space"
+	arenaPlanet = "planet"
+)
+
+// phaseArenas maps a phase-name prefix to where that phase happens. The engine emits one
+// flat run of nearly twenty similarly worded phases, which reads as an undifferentiated
+// wall; grouping by arena is what lets a reader see the space fight end and the invasion
+// begin. Prefixes are matched in order, so more specific entries come first.
+//
+// This depends on the engine's phase names. TestEveryPhaseTheEngineEmitsIsClassified
+// resolves a full activation and fails if any phase falls through, so a rename in the
+// engine breaks the build rather than silently dropping a stage from the log.
+var phaseArenas = []struct {
+	prefix string
+	arena  string
+}{
+	{"Start of Space Combat", arenaSpace},
+	{"Space Cannon Offense", arenaSpace},
+	{"Anti-Fighter Barrage", arenaSpace},
+	{"Space combat", arenaSpace},
+	{"After space combat", arenaSpace},
+	{"Invasion", arenaPlanet},
+	{"Ground combat", arenaPlanet},
+}
+
+func phaseArena(name string) string {
+	for _, entry := range phaseArenas {
+		if strings.HasPrefix(name, entry.prefix) {
+			return entry.arena
+		}
+	}
+	return ""
+}
+
+var stageLabels = map[string]string{
+	arenaSpace:  "Space",
+	arenaPlanet: "Invasion",
+}
+
+// phaseRound reads the round out of a name like "Space combat · round 2 · Assign hits".
+// It returns 0 for the phases that sit outside the numbered rounds.
+func phaseRound(name string) int {
+	const marker = "· round "
+	at := strings.Index(name, marker)
+	if at < 0 {
+		return 0
+	}
+	rest := name[at+len(marker):]
+	end := strings.IndexByte(rest, ' ')
+	if end < 0 {
+		end = len(rest)
+	}
+	round, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		return 0
+	}
+	return round
+}
+
+// buildLog groups consecutive phases that share an arena into one stage. Consecutive
+// runs are used rather than one bucket per arena because the activation is a sequence:
+// reordering it to put every space phase together would misreport the order of play.
+func buildLog(phases []combat.Phase) []stageData {
+	var stages []stageData
+	for i, phase := range phases {
+		arena := phaseArena(phase.Name)
+		line := phaseLineData{
+			Step:          i + 1,
+			Name:          phase.Name,
+			Description:   phase.Description,
+			Round:         phaseRound(phase.Name),
+			AttackerHits:  phase.Attacker.Hits,
+			DefenderHits:  phase.Defender.Hits,
+			AttackerRolls: len(phase.Attacker.Dice) > 0,
+			DefenderRolls: len(phase.Defender.Dice) > 0,
+			Phase:         phase,
+		}
+		if len(stages) == 0 || stages[len(stages)-1].Arena != arena {
+			stages = append(stages, stageData{Arena: arena, Label: stageLabels[arena]})
+		}
+		last := &stages[len(stages)-1]
+		last.Phases = append(last.Phases, line)
+	}
+	return stages
 }
 
 // diceGroups splits a roll into one group per ship, so a result reads "Cruiser 2 rolled

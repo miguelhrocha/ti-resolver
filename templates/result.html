@@ -83,20 +83,41 @@
     <button type="button" class="ghost" data-action="expand-phases">Expand all</button>
   </div>
 
-  <ol class="phase-list">
-    {{range .Result.Phases}}
-      <li>
-        <details class="phase" open>
-          <summary>{{.Name}}</summary>
-          <p class="phase-description">{{.Description}}</p>
-          <div class="round-sides">
-            {{template "phase-side" (phaseSide "Attacker" (index $.Sides "Attacker") .Attacker $.Result.AttackerNames)}}
-            {{template "phase-side" (phaseSide "Defender" (index $.Sides "Defender") .Defender $.Result.DefenderNames)}}
-          </div>
-        </details>
-      </li>
-    {{end}}
-  </ol>
+  {{range .Log}}
+    <section class="stage" data-arena="{{.Arena}}">
+      <h4 class="stage-head">
+        <svg class="stage-icon" aria-hidden="true"><use href="#mk-{{.Arena}}"></use></svg>
+        <span class="stage-label">{{.Label}}</span>
+        <span class="stage-rule"></span>
+        <span class="stage-count">{{len .Phases}} {{if eq (len .Phases) 1}}window{{else}}windows{{end}}</span>
+      </h4>
+      <ol class="phase-list">
+        {{range .Phases}}
+          <li>
+            <details class="phase" open>
+              <summary>
+                <span class="phase-step">{{.Step}}</span>
+                <span class="phase-name">{{.Name}}</span>
+                {{if .Round}}<span class="phase-round">Round {{.Round}}</span>{{end}}
+                {{if or .AttackerRolls .DefenderRolls}}
+                  <span class="phase-score" aria-label="{{.AttackerHits}} attacker hits against {{.DefenderHits}} defender hits">
+                    <span class="score-cell" data-side="attacker">{{.AttackerHits}}</span>
+                    <span class="score-split" aria-hidden="true">⚔</span>
+                    <span class="score-cell" data-side="defender">{{.DefenderHits}}</span>
+                  </span>
+                {{end}}
+              </summary>
+              <p class="phase-description">{{.Description}}</p>
+              <div class="round-sides">
+                {{template "phase-side" (phaseSide "Attacker" (index $.Sides "Attacker") .Phase.Attacker $.Result.AttackerNames)}}
+                {{template "phase-side" (phaseSide "Defender" (index $.Sides "Defender") .Phase.Defender $.Result.DefenderNames)}}
+              </div>
+            </details>
+          </li>
+        {{end}}
+      </ol>
+    </section>
+  {{end}}
 
   <details class="assumptions">
     <summary>Resolution assumptions</summary>

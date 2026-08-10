@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"io/fs"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -853,8 +854,140 @@ func TestASweepingWinIsReportedOnce(t *testing.T) {
 	if count := strings.Count(body, `class="verdict decisive"`); count != 1 {
 		t.Errorf("%d victory cards, want 1", count)
 	}
-	if strings.Contains(body, `data-arena="space"`) || strings.Contains(body, `data-arena="planet"`) {
+	// The battle log also keys its stages by arena, so only the verdict cards are counted.
+	if strings.Contains(body, `class="verdict decisive" data-arena="space"`) ||
+		strings.Contains(body, `class="verdict decisive" data-arena="planet"`) {
 		t.Error("the merged verdict left the separate cards behind")
+	}
+}
+
+// The log groups phases by arena using their names. Nothing stops the engine renaming a
+// phase, and an unclassified phase would open a nameless, uncoloured stage in the middle
+// of the log, so a full activation is resolved and every phase checked.
+func TestEveryPhaseTheEngineEmitsIsClassified(t *testing.T) {
+	battle := combat.Battle{
+		Attacker: combat.Force{
+			Name:    "Attacker",
+			Faction: "l1z1x-mindnet",
+			Units: map[combat.UnitType]int{
+				combat.Dreadnought: 2, combat.Carrier: 1, combat.Fighter: 2,
+				combat.Infantry: 3, combat.Flagship: 1,
+			},
+		},
+		Defender: combat.Force{
+			Name:  "Defender",
+			Units: map[combat.UnitType]int{combat.Cruiser: 2, combat.PDS: 1, combat.Infantry: 2},
+		},
+		Invade: true,
+	}
+	result, err := combat.Resolve(battle, rand.New(rand.NewSource(7)))
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+
+	if len(result.Phases) == 0 {
+		t.Fatal("the battle produced no phases, so this test proves nothing")
+	}
+	for _, phase := range result.Phases {
+		if phaseArena(phase.Name) == "" {
+			t.Errorf("phase %q is not classified into an arena: it would render as a blank stage", phase.Name)
+		}
+	}
+}
+
+// A stage is a run of consecutive phases in one place. Grouping by arena alone would
+// reorder the activation, which is why the runs matter.
+func TestTheLogKeepsPhasesInOrderWithinTheirStage(t *testing.T) {
+	phases := []combat.Phase{
+		{Name: "Space Cannon Offense"},
+		{Name: "Space combat · round 1 · Make combat rolls"},
+		{Name: "Invasion · Bombardment"},
+		{Name: "Ground combat · round 1 · Assign hits"},
+	}
+	log := buildLog(phases)
+
+	if len(log) != 2 {
+		t.Fatalf("got %d stages, want 2", len(log))
+	}
+	if log[0].Arena != arenaSpace || log[1].Arena != arenaPlanet {
+		t.Fatalf("stages are %q then %q, want space then planet", log[0].Arena, log[1].Arena)
+	}
+	if log[0].Label != "Space" || log[1].Label != "Invasion" {
+		t.Errorf("stage labels are %q and %q", log[0].Label, log[1].Label)
+	}
+
+	var steps []int
+	var names []string
+	for _, stage := range log {
+		for _, phase := range stage.Phases {
+			steps = append(steps, phase.Step)
+			names = append(names, phase.Name)
+		}
+	}
+	if got, want := strings.Join(names, "|"), "Space Cannon Offense|Space combat · round 1 · Make combat rolls|Invasion · Bombardment|Ground combat · round 1 · Assign hits"; got != want {
+		t.Errorf("phase order changed:\n got %s\nwant %s", got, want)
+	}
+	// Steps number the whole activation, not each stage, so they describe the real order.
+	for i, step := range steps {
+		if step != i+1 {
+			t.Errorf("step %d of the log is numbered %d", i+1, step)
+		}
+	}
+}
+
+// Returning to the same arena later must open a new stage rather than reopening the
+// first one, otherwise the log would claim the invasion happened before it did.
+func TestReturningToAnArenaStartsANewStage(t *testing.T) {
+	log := buildLog([]combat.Phase{
+		{Name: "Space combat · round 1 · Assign hits"},
+		{Name: "Invasion · Bombardment"},
+		{Name: "After space combat · Capacity"},
+	})
+	if len(log) != 3 {
+		t.Fatalf("got %d stages, want 3", len(log))
+	}
+	if log[2].Arena != arenaSpace {
+		t.Errorf("final stage is %q, want space", log[2].Arena)
+	}
+}
+
+func TestTheRoundIsReadFromThePhaseName(t *testing.T) {
+	for name, want := range map[string]int{
+		"Space combat · round 1 · Make combat rolls": 1,
+		"Ground combat · round 12 · Assign hits":     12,
+		"Space Cannon Offense":                       0,
+		"Invasion · Establish Control":               0,
+		"Ground combat · round x · Assign hits":      0,
+		"Space combat · round 3 · Announce retreats": 3,
+	} {
+		if got := phaseRound(name); got != want {
+			t.Errorf("phaseRound(%q) = %d, want %d", name, got, want)
+		}
+	}
+}
+
+// A collapsed phase shows only its summary, so the hit counts have to live there or a
+// collapsed log says nothing at all.
+func TestAPhaseThatRolledCarriesItsScoreOnTheSummary(t *testing.T) {
+	log := buildLog([]combat.Phase{{
+		Name:     "Space combat · round 1 · Make combat rolls",
+		Attacker: combat.PhaseSide{Dice: []combat.Die{{Value: 9, Hit: true}}, Hits: 1},
+		Defender: combat.PhaseSide{Dice: []combat.Die{{Value: 2}}, Hits: 0},
+	}, {
+		Name: "Invasion · Commit Ground Forces",
+	}})
+
+	rolled := log[0].Phases[0]
+	if !rolled.AttackerRolls || !rolled.DefenderRolls {
+		t.Error("a phase with dice on both sides should report both as having rolled")
+	}
+	if rolled.AttackerHits != 1 || rolled.DefenderHits != 0 {
+		t.Errorf("score is %d-%d, want 1-0", rolled.AttackerHits, rolled.DefenderHits)
+	}
+
+	quiet := log[1].Phases[0]
+	if quiet.AttackerRolls || quiet.DefenderRolls {
+		t.Error("a phase with no dice must not display a scoreline")
 	}
 }
 
@@ -870,8 +1003,11 @@ func TestASplitResultMarksEachArena(t *testing.T) {
 		"invade":            {"on"},
 	}.Encode())
 
-	if space, planet := strings.Count(body, `data-arena="space"`), strings.Count(body, `data-arena="planet"`); space != 1 || planet != 1 {
-		t.Fatalf("arenas marked space=%d planet=%d, want one of each", space, planet)
+	// data-arena also keys the battle-log stages, so the count is scoped to the cards.
+	space := strings.Count(body, `class="verdict decisive" data-arena="space"`)
+	planet := strings.Count(body, `class="verdict decisive" data-arena="planet"`)
+	if space != 1 || planet != 1 {
+		t.Fatalf("verdict cards marked space=%d planet=%d, want one of each", space, planet)
 	}
 	for _, want := range []string{`href="#mk-space"`, `href="#mk-planet"`, "Holds the space area", "Holds the planet"} {
 		if !strings.Contains(body, want) {

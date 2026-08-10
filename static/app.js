@@ -280,6 +280,13 @@
   document.addEventListener('htmx:afterSwap', (event) => {
     const fleet = event.target.closest?.('.fleet');
     if (fleet) tally(fleet);
+
+    // The form is taller than most screens, so a resolved battle would otherwise land
+    // off screen and look as though nothing had happened.
+    if (event.target.id === 'battle-result') {
+      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      event.target.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+    }
   });
 
   document.addEventListener('pointerdown', (event) => {

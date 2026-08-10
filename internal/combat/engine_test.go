@@ -1946,3 +1946,138 @@ func countUnitsIn(units map[UnitType]int) int {
 	}
 	return total
 }
+
+// Fighter II reads "fighters in excess of your ships' capacity count against your fleet
+// pool", so an upgraded fighter is never thrown overboard for want of a berth. Ground
+// forces have no such clause and still have to fit.
+func TestFighterIIStaysInTheSystemBeyondCapacity(t *testing.T) {
+	cases := []struct {
+		name          string
+		units         map[UnitType]int
+		wantDestroyed map[UnitType]int
+	}{
+		{
+			name:          "more fighters than the hold can take",
+			units:         map[UnitType]int{Carrier: 1, Fighter: 6},
+			wantDestroyed: map[UnitType]int{},
+		},
+		{
+			name:          "ground forces keep their berths and the fighters overflow",
+			units:         map[UnitType]int{Carrier: 1, Fighter: 6, Infantry: 3},
+			wantDestroyed: map[UnitType]int{},
+		},
+		{
+			// Only the ground forces are over the line, and Fighter II does nothing for
+			// them: two infantry still have to go.
+			name:          "ground forces alone exceed capacity",
+			units:         map[UnitType]int{Carrier: 1, Fighter: 2, Infantry: 6},
+			wantDestroyed: map[UnitType]int{Infantry: 2},
+		},
+	}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			battle := Battle{
+				Attacker: Force{Name: "A", Units: test.units, Upgrades: map[UnitType]bool{Fighter: true}},
+				Defender: Force{Name: "D", Units: map[UnitType]int{Destroyer: 1}},
+			}
+			result, err := Resolve(battle, rand.New(rand.NewSource(2)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, phase := range result.Phases {
+				if phase.Name != "After space combat · Capacity" {
+					continue
+				}
+				for _, unit := range UnitOrder {
+					if got := phase.Attacker.Damage.Destroyed[unit]; got != test.wantDestroyed[unit] {
+						t.Errorf("capacity removed %d %s, want %d", got, unit, test.wantDestroyed[unit])
+					}
+				}
+			}
+		})
+	}
+}
+
+// The same fleet without the upgrade must still lose the overflow, otherwise the fix
+// above would have quietly switched the rule off for everyone.
+func TestFightersWithoutTheUpgradeStillFallOutOfAFullHold(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "A", Units: map[UnitType]int{Carrier: 1, Fighter: 6}},
+		Defender: Force{Name: "D", Units: map[UnitType]int{Destroyer: 1}},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var removed int
+	for _, phase := range result.Phases {
+		if phase.Name == "After space combat · Capacity" {
+			removed = phase.Attacker.Damage.Destroyed[Fighter]
+		}
+	}
+	if removed != 2 {
+		t.Errorf("six fighters in a hold of four should cost 2 fighters, got %d", removed)
+	}
+}
+
+// Overflowing fighters are not free: they cost fleet pool once the battle is over. Saying
+// nothing would make the capacity window look like it had simply overlooked them.
+func TestTheLogExplainsWhyTheExtraFightersSurvived(t *testing.T) {
+	battle := Battle{
+		Attacker: Force{Name: "A", Units: map[UnitType]int{Carrier: 1, Fighter: 6},
+			Upgrades: map[UnitType]bool{Fighter: true}},
+		Defender: Force{Name: "D", Units: map[UnitType]int{Destroyer: 1}},
+	}
+	result, err := Resolve(battle, rand.New(rand.NewSource(2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var note string
+	for _, phase := range result.Phases {
+		if phase.Name == "After space combat · Capacity" {
+			note = phase.Description
+		}
+	}
+	if !strings.Contains(note, "fleet pool") || !strings.Contains(note, "2 Fighters") {
+		t.Errorf("the capacity window should explain the two overflowing fighters, got %q", note)
+	}
+}
+
+// A name that already reads as a plural must not collect a second "s". "Infantrys" and
+// "PDSs" both shipped in the capacity note before this was checked.
+func TestUnitCountsReadAsEnglish(t *testing.T) {
+	for _, test := range []struct{ name, want string }{
+		{"Fighter", "2 Fighters"},
+		{"Infantry", "2 Infantry"},
+		{"PDS", "2 PDS"},
+		{"Spec Ops", "2 Spec Ops"},
+		{"Mech", "2 Mechs"},
+		{"Letani Warrior", "2 Letani Warriors"},
+		{"Hel-Titan", "2 Hel-Titans"},
+		{"War Sun", "2 War Suns"},
+	} {
+		if got := pluralUnit(test.name, 2); got != test.want {
+			t.Errorf("pluralUnit(%q, 2) = %q, want %q", test.name, got, test.want)
+		}
+		if got := pluralUnit(test.name, 1); got != "1 "+test.name {
+			t.Errorf("pluralUnit(%q, 1) = %q, want %q", test.name, got, "1 "+test.name)
+		}
+	}
+}
+
+// Every unit any faction can field has to survive being counted, so a future faction unit
+// cannot quietly reintroduce "Infantrys".
+func TestNoFactionUnitNameGainsADoubledPlural(t *testing.T) {
+	for faction := range Factions {
+		force := Force{Faction: faction}
+		for _, unit := range UnitOrder {
+			name := Profile(force, unit).Name
+			counted := pluralUnit(name, 3)
+			if strings.HasSuffix(counted, "ss") || strings.HasSuffix(counted, "ys") ||
+				strings.HasSuffix(counted, "Ss") {
+				t.Errorf("%s %s counts as %q", faction, unit, counted)
+			}
+		}
+	}
+}

@@ -1546,6 +1546,7 @@ func TestAUnitTypeWipedOutStillAppearsInTheWindowThatKilledIt(t *testing.T) {
 	list := unitDeltas(
 		map[combat.UnitType]int{combat.Fighter: 3, combat.Destroyer: 1},
 		map[combat.UnitType]int{combat.Fighter: 2},
+		map[combat.UnitType]int{combat.Fighter: 1, combat.Destroyer: 1},
 		nil,
 	)
 
@@ -1576,6 +1577,7 @@ func TestAUnitTypeThatSurvivedIntactIsNotMarkedAsChanged(t *testing.T) {
 		map[combat.UnitType]int{combat.Dreadnought: 2},
 		map[combat.UnitType]int{combat.Dreadnought: 2},
 		nil,
+		nil,
 	)
 	if len(list.Deltas) != 1 {
 		t.Fatalf("got %d rows, want one: %+v", len(list.Deltas), list.Deltas)
@@ -1587,13 +1589,23 @@ func TestAUnitTypeThatSurvivedIntactIsNotMarkedAsChanged(t *testing.T) {
 
 // A force wiped out completely should say so rather than render an empty list that reads
 // as missing data.
-func TestAForceWithNothingLeftIsReportedAsEmpty(t *testing.T) {
-	list := unitDeltas(map[combat.UnitType]int{combat.Fighter: 2}, nil, nil)
-	if !list.Empty {
-		t.Error("a force with no survivors should be marked empty")
+func TestAForceWipedOutStillExplainsWhatItLost(t *testing.T) {
+	list := unitDeltas(map[combat.UnitType]int{combat.Fighter: 2}, nil,
+		map[combat.UnitType]int{combat.Fighter: 2}, nil)
+	if len(list.Deltas) != 1 || list.Deltas[0].After != 0 || list.Deltas[0].Lost != 2 {
+		t.Fatalf("the dead fighters should still be listed falling to zero, got %+v", list.Deltas)
 	}
-	if len(list.Deltas) != 1 || list.Deltas[0].After != 0 {
-		t.Errorf("the dead fighters should still be listed falling to zero, got %+v", list.Deltas)
+	// "None" printed above a list of the ships that just died contradicts itself.
+	if list.Empty {
+		t.Error("a force with rows explaining its losses should not also be labelled empty")
+	}
+}
+
+// Once a force is gone it has nothing left to explain, and a bare list would read as
+// missing data rather than an annihilated fleet.
+func TestAForceThatWasAlreadyGoneIsReportedAsEmpty(t *testing.T) {
+	if list := unitDeltas(nil, nil, nil, nil); !list.Empty || len(list.Deltas) != 0 {
+		t.Errorf("an absent force should be empty with no rows, got %+v", list)
 	}
 }
 
@@ -1603,6 +1615,7 @@ func TestUnitDeltasUseTheFactionNameForARenamedShip(t *testing.T) {
 	list := unitDeltas(
 		map[combat.UnitType]int{combat.Flagship: 1},
 		map[combat.UnitType]int{combat.Flagship: 1},
+		nil,
 		map[combat.UnitType]string{combat.Flagship: "Duha Menaimon"},
 	)
 	if len(list.Deltas) != 1 || list.Deltas[0].Name != "Duha Menaimon" {
@@ -1644,5 +1657,52 @@ func TestAWindowThatChangedNothingRendersNoDeltas(t *testing.T) {
 	opening := flatten(sectionOf(t, body, "Anti-Fighter Barrage"))
 	if strings.Contains(opening, `class="unit-delta"`) {
 		t.Errorf("no fighters were present, so the barrage window should show no change: %s", opening)
+	}
+}
+
+// Ships that withdraw leave the board without dying. Subtracting the two counts would
+// brand a clean retreat as a massacre, so the loss figure comes from what the window
+// actually destroyed rather than from the difference.
+func TestRetreatingShipsAreNotCountedAsCasualties(t *testing.T) {
+	list := unitDeltas(
+		map[combat.UnitType]int{combat.Dreadnought: 4, combat.Cruiser: 2},
+		nil,
+		nil,
+		nil,
+	)
+	for _, delta := range list.Deltas {
+		if delta.Lost != 0 {
+			t.Errorf("%s withdrew, but the log claims %d were destroyed", delta.Unit, delta.Lost)
+		}
+		if delta.Before == 0 || delta.After != 0 {
+			t.Errorf("%s should read as leaving the board, got %d -> %d", delta.Unit, delta.Before, delta.After)
+		}
+	}
+	if len(list.Deltas) != 2 {
+		t.Fatalf("both ship types should still be listed, got %+v", list.Deltas)
+	}
+}
+
+// The end-to-end version of the same rule: a retreat window must show the fleet leaving
+// without painting a red loss count on any of its ships.
+func TestARetreatWindowShowsNoCasualtiesInTheRenderedLog(t *testing.T) {
+	body := resolveBody(t, newTestApp(t).Handler(), url.Values{
+		"attacker_dreadnought":   {"4"},
+		"attacker_cruiser":       {"2"},
+		"attacker_retreat_round": {"2"},
+		"defender_destroyer":     {"2"},
+		"defender_fighter":       {"2"},
+		"seed":                   {"9"},
+	}.Encode())
+
+	retreat := flatten(sectionOf(t, body, "round 2 · Retreat"))
+	if !strings.Contains(retreat, `class="unit-delta"`) {
+		t.Fatalf("the retreat window should show the fleet leaving: %s", retreat)
+	}
+	if strings.Contains(retreat, `class="unit-lost"`) {
+		t.Errorf("ships that retreated were rendered as destroyed: %s", retreat)
+	}
+	if strings.Contains(retreat, "bloodied") {
+		t.Errorf("a bloodless retreat should not be tinted as a loss: %s", retreat)
 	}
 }

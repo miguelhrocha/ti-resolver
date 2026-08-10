@@ -33,12 +33,23 @@
     return (Number.parseInt(pds?.value, 10) || 0) > 0;
   };
 
+  // Fighter II reads "fighters in excess of your ships' capacity count against your fleet
+  // pool", so upgraded fighters are never removed for want of a berth. They are dropped
+  // from the carried count here for the same reason the engine drops them: warning about
+  // ships that are in no danger would be worse than saying nothing.
+  const fightersFly = (fleet) =>
+    fleet.querySelector('input[type="checkbox"][name$="_upgrade_fighter"]')?.checked === true;
+
+  const isFighter = (box) => box.name.endsWith('_fighter');
+
   // Recount a fleet and light up the rows that have units in them.
   const tally = (fleet) => {
     let ships = 0;
     let ground = 0;
     let capacity = 0;
     let carried = 0;
+    const flying = fightersFly(fleet);
+    const onlyFighters = garrisoned(fleet);
     for (const box of all('input.count', fleet)) {
       const amount = Number.parseInt(box.value, 10) || 0;
       box.closest('.unit')?.classList.toggle('active', amount > 0);
@@ -49,14 +60,12 @@
         ground += amount;
       }
       capacity += capacityOf(box) * amount;
-      if (box.dataset.carried) carried += amount;
-    }
-    if (garrisoned(fleet)) {
-      // Only the fighters overhead still need room.
-      carried = 0;
-      for (const box of all('input.count[data-carried]', fleet)) {
-        if (box.dataset.group === 'ship') carried += Number.parseInt(box.value, 10) || 0;
-      }
+      if (!box.dataset.carried) continue;
+      if (flying && isFighter(box)) continue;
+      // A defender's garrison stands on the planet, so only what is left overhead needs
+      // room. With Fighter II that is nothing at all.
+      if (onlyFighters && !isFighter(box)) continue;
+      carried += amount;
     }
 
     const prefix = fleet.dataset.side;
@@ -64,13 +73,13 @@
     const groundCell = document.getElementById(`${prefix}-tally-ground`);
     if (shipCell) shipCell.textContent = ships;
     if (groundCell) groundCell.textContent = ground;
-    showCapacity(document.getElementById(`${prefix}-tally-capacity`), carried, capacity);
+    showCapacity(document.getElementById(`${prefix}-tally-capacity`), carried, capacity, flying);
   };
 
   // The readout only earns its place once something is aboard. An over-capacity fleet is
   // called out here because the engine would otherwise remove the excess after the space
   // combat, which reads as units vanishing.
-  const showCapacity = (cell, carried, capacity) => {
+  const showCapacity = (cell, carried, capacity, flying) => {
     if (!cell) return;
     if (carried === 0 && capacity === 0) {
       cell.hidden = true;
@@ -82,9 +91,12 @@
     cell.textContent = over
       ? `⚠ carrying ${carried} / capacity ${capacity}`
       : `carrying ${carried} / capacity ${capacity}`;
+    const pool = flying
+      ? ' Fighter II lets fighters exceed capacity, so they are counted against your fleet pool instead of this total.'
+      : ' Fighters and ground forces share one pool of capacity.';
     cell.title = over
-      ? `${carried - capacity} unit(s) would be removed after space combat: this fleet cannot carry them.`
-      : 'Fighters and ground forces share one pool of capacity.';
+      ? `${carried - capacity} unit(s) would be removed after space combat: this fleet cannot carry them.${pool}`
+      : pool.trim();
   };
 
   const tallyAll = () => all('.fleet').forEach(tally);

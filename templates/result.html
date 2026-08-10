@@ -180,7 +180,7 @@
   </h4>
   {{if .Side.Dice}}{{template "dice" (diceList .Side.Dice .Names)}}{{end}}
   {{if hasDamage .Side.Damage}}{{template "damage" (damageList .Side.Damage .Names)}}{{end}}
-  <div class="remaining">{{template "unit-deltas" (unitDeltas .BeforeUnits .Side.Remaining .Names)}}</div>
+  <div class="remaining">{{template "unit-deltas" (unitDeltas .BeforeUnits .Side.Remaining .Side.Damage.Destroyed .Names)}}</div>
 </section>
 {{end}}
 

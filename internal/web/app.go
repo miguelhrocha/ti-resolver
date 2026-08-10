@@ -417,8 +417,9 @@ func (d unitDeltaData) Changed() bool { return d.Before != d.After }
 
 type unitDeltaListData struct {
 	Deltas []unitDeltaData
-	// Empty is true when the force is gone, so the list can say so rather than render
-	// nothing at all.
+	// Empty is true only when there is nothing at all to show. A force that was wiped
+	// out still has rows explaining what it lost, and printing "None" above them would
+	// contradict the very list underneath it.
 	Empty bool
 }
 
@@ -427,8 +428,8 @@ type unitDeltaListData struct {
 // A unit type wiped out entirely is absent from Remaining, so the two maps are merged
 // rather than iterating either one alone: otherwise the last of a type would vanish from
 // the log in the very window that killed it.
-func unitDeltas(before, after map[combat.UnitType]int, names map[combat.UnitType]string) unitDeltaListData {
-	list := unitDeltaListData{Empty: true}
+func unitDeltas(before, after, destroyed map[combat.UnitType]int, names map[combat.UnitType]string) unitDeltaListData {
+	list := unitDeltaListData{}
 	for _, unit := range combat.UnitOrder {
 		start, end := before[unit], after[unit]
 		if start == 0 && end == 0 {
@@ -438,17 +439,21 @@ func unitDeltas(before, after map[combat.UnitType]int, names map[combat.UnitType
 		if name == "" {
 			name = combat.BaseProfiles[unit].Name
 		}
-		lost := start - end
+		// Only count what the window actually killed. A force can also shrink by
+		// retreating or by being left behind without capacity, and calling those
+		// casualties would put a red minus on ships that flew away intact.
+		lost := destroyed[unit]
+		if fell := start - end; lost > fell {
+			lost = fell
+		}
 		if lost < 0 {
 			lost = 0
 		}
 		list.Deltas = append(list.Deltas, unitDeltaData{
 			Unit: unit, Name: name, Before: start, After: end, Lost: lost,
 		})
-		if end > 0 {
-			list.Empty = false
-		}
 	}
+	list.Empty = len(list.Deltas) == 0
 	return list
 }
 

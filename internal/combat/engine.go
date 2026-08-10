@@ -355,10 +355,24 @@ func capacityLosses(side *sideState, retreated, garrisoned bool) (Damage, string
 		return damage, ""
 	}
 
+	// Fighter II lifts fighters out of the capacity check entirely: excess fighters are
+	// allowed to stay and count against the owner's fleet pool instead of being removed.
+	// The fleet pool is a strategic limit outside the scope of a single battle, so here
+	// the effect is simply that Fighter IIs are never the ones thrown overboard.
+	fightersFly := fightersIgnoreCapacity(side.force)
+
 	eligible := isCarried
-	if garrisoned {
+	switch {
+	case garrisoned && fightersFly:
+		// The garrison stands on the planet and the fighters fly themselves, so nothing
+		// is competing for room at all.
+		eligible = func(UnitProfile) bool { return false }
+	case garrisoned:
 		// The garrison is on the planet, so only fighters are competing for room.
 		eligible = func(profile UnitProfile) bool { return profile.Type == Fighter }
+	case fightersFly:
+		// Only the ground forces still need a berth.
+		eligible = isCarriedGroundForce
 	}
 
 	capacity := fleetCapacity(*side)
@@ -370,6 +384,9 @@ func capacityLosses(side *sideState, retreated, garrisoned bool) (Damage, string
 		if garrisoned && countRole(*side, isShip) == 0 && countRole(*side, isCarriedGroundForce) > 0 {
 			return damage, fmt.Sprintf("%s has no ships left, but its ground forces garrison the planet rather than the space area, so they do not count against capacity and hold.",
 				side.force.Name)
+		}
+		if note := fleetPoolNote(*side, capacity, fightersFly, garrisoned); note != "" {
+			return damage, note
 		}
 		return damage, ""
 	}
@@ -390,7 +407,41 @@ func capacityLosses(side *sideState, retreated, garrisoned bool) (Damage, string
 		excess -= take
 	}
 
-	return damage, capacityNote(*side, capacity, carried, removed, garrisoned)
+	return damage, strings.TrimSpace(capacityNote(*side, capacity, carried, removed, garrisoned) + " " +
+		fleetPoolNote(*side, capacity, fightersFly, garrisoned))
+}
+
+// fightersIgnoreCapacity reports whether a side's fighters are exempt from the capacity
+// check. Fighter II reads "this unit may move without being transported; fighters in
+// excess of your ships' capacity count against your fleet pool", so an upgraded fighter
+// is never removed for want of a berth.
+func fightersIgnoreCapacity(force Force) bool {
+	return Profile(force, Fighter).Level >= 2
+}
+
+// fleetPoolNote explains fighters that survived only because they were upgraded. Saying
+// nothing would make the capacity window look like it had simply missed them, and the
+// excess is not free: it costs the owner fleet pool once the battle is over.
+func fleetPoolNote(side sideState, capacity int, fightersFly, garrisoned bool) string {
+	if !fightersFly {
+		return ""
+	}
+	fighters := side.units[Fighter]
+	if fighters == 0 {
+		return ""
+	}
+	berths := capacity
+	if !garrisoned {
+		// Ground forces have first claim on the hold, since they are the ones that die
+		// without it.
+		berths -= countRole(side, isCarriedGroundForce)
+	}
+	excess := fighters - berths
+	if excess <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("Fighter II keeps %s in the system beyond capacity, counting against %s's fleet pool instead.",
+		pluralUnit(Profile(side.force, Fighter).Name, excess), side.force.Name)
 }
 
 // capacityNote explains a capacity removal in the battle log, naming the shortfall so the
@@ -416,13 +467,30 @@ func capacityNote(side sideState, capacity, carried int, removed map[UnitType]in
 	return note
 }
 
-// pluralUnit counts a unit by name. Unit names are ordinary nouns, including the faction
-// ones ("Spec Ops" is already plural), so only a trailing "s" is needed.
+// pluralUnit counts a unit by name. Most unit names are ordinary nouns that take a
+// trailing "s", but several of the ones this can be handed already read as plurals and
+// must be left alone.
 func pluralUnit(name string, count int) string {
-	if count == 1 || strings.HasSuffix(name, "s") {
+	if count == 1 || readsAsPlural(name) {
 		return fmt.Sprintf("%d %s", count, name)
 	}
 	return fmt.Sprintf("%d %ss", count, name)
+}
+
+// readsAsPlural reports names that take no extra "s". "Spec Ops" and "Genesis" already
+// end in one; "PDS" is an abbreviation; and "Infantry" is a mass noun that Twilight
+// Imperium always writes bare, never as "Infantries".
+func readsAsPlural(name string) bool {
+	switch {
+	case name == "":
+		return true
+	case strings.EqualFold(name[len(name)-1:], "s"):
+		return true
+	case strings.HasSuffix(name, "y"):
+		return true
+	default:
+		return name == strings.ToUpper(name)
+	}
 }
 
 func carriedCount(count int) string {
